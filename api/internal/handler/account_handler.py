@@ -33,7 +33,7 @@ class AccountHandler:
         # 2.调用服务更新账号密码
         self.account_service.update_password(req.password.data, current_user)
 
-        return success_message("更新账号密码成功")
+        return success_message("更新账号密码成功，旧登录已撤销，请重新登录")
 
     @login_required
     def update_name(self):

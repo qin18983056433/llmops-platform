@@ -20,6 +20,7 @@ from internal.lib.helper import datetime_to_timestamp, get_value_type
 from internal.model import App, ApiTool, Dataset, AppConfig, AppConfigVersion, AppDatasetJoin, Workflow
 from pkg.sqlalchemy import SQLAlchemy
 from .base_service import BaseService
+from internal.lib.workspace_context import owner_id
 
 
 @inject
@@ -42,7 +43,7 @@ class AppConfigService(BaseService):
             self.update(draft_app_config, model_config=validate_model_config)
 
         # 3.循环遍历工具列表删除已经被删除的工具信息
-        tools, validate_tools = self._process_and_validate_tools(draft_app_config.tools)
+        tools, validate_tools = self._process_and_validate_tools(draft_app_config.tools, account_id=app.account_id)
 
         # 4.判断是否需要更新草稿配置中的工具列表信息
         if draft_app_config.tools != validate_tools:
@@ -50,14 +51,14 @@ class AppConfigService(BaseService):
             self.update(draft_app_config, tools=validate_tools)
 
         # 5.校验知识库列表，如果引用了不存在/被删除的知识库，需要剔除数据并更新，同时获取知识库的额外信息
-        datasets, validate_datasets = self._process_and_validate_datasets(draft_app_config.datasets)
+        datasets, validate_datasets = self._process_and_validate_datasets(draft_app_config.datasets, account_id=app.account_id)
 
         # 6.判断是否存在已删除的知识库，如果存在则更新
         if set(validate_datasets) != set(draft_app_config.datasets):
             self.update(draft_app_config, datasets=validate_datasets)
 
         # 7.校验工作流列表对应的数据
-        workflows, validate_workflows = self._process_and_validate_workflows(draft_app_config.workflows)
+        workflows, validate_workflows = self._process_and_validate_workflows(draft_app_config.workflows, account_id=app.account_id)
         if set(validate_workflows) != set(draft_app_config.workflows):
             self.update(draft_app_config, workflows=validate_workflows)
 
@@ -68,6 +69,7 @@ class AppConfigService(BaseService):
             workflows,
             datasets,
             draft_app_config,
+            provider_owner_id=app.account_id,
         )
 
     def get_app_config(self, app: App) -> dict[str, Any]:
@@ -81,7 +83,7 @@ class AppConfigService(BaseService):
             self.update(app_config, model_config=validate_model_config)
 
         # 3.循环遍历工具列表删除已经被删除的工具信息
-        tools, validate_tools = self._process_and_validate_tools(app_config.tools)
+        tools, validate_tools = self._process_and_validate_tools(app_config.tools, account_id=app.account_id)
 
         # 4.判断是否需要更新草稿配置中的工具列表信息
         if app_config.tools != validate_tools:
@@ -91,15 +93,16 @@ class AppConfigService(BaseService):
         # 5.校验知识库列表，如果引用了不存在/被删除的知识库，需要剔除数据并更新，同时获取知识库的额外信息
         app_dataset_joins = app_config.app_dataset_joins
         origin_datasets = [str(app_dataset_join.dataset_id) for app_dataset_join in app_dataset_joins]
-        datasets, validate_datasets = self._process_and_validate_datasets(origin_datasets)
+        datasets, validate_datasets = self._process_and_validate_datasets(origin_datasets, account_id=app.account_id)
 
         # 6.判断是否存在已删除的知识库，如果存在则更新
         for dataset_id in (set(origin_datasets) - set(validate_datasets)):
             with self.db.auto_commit():
-                self.db.session.query(AppDatasetJoin).filter(AppDatasetJoin.dataset_id == dataset_id).delete()
+                self.db.session.query(AppDatasetJoin).filter(AppDatasetJoin.app_id == app.id,
+                    AppDatasetJoin.dataset_id == UUID(str(dataset_id))).delete()
 
         # 7.校验工作流列表对应的数据
-        workflows, validate_workflows = self._process_and_validate_workflows(app_config.workflows)
+        workflows, validate_workflows = self._process_and_validate_workflows(app_config.workflows, account_id=app.account_id)
         if set(validate_workflows) != set(app_config.workflows):
             self.update(app_config, workflows=validate_workflows)
 
@@ -110,9 +113,10 @@ class AppConfigService(BaseService):
             workflows,
             datasets,
             app_config,
+            provider_owner_id=app.account_id,
         )
 
-    def get_langchain_tools_by_tools_config(self, tools_config: list[dict]) -> list[BaseTool]:
+    def get_langchain_tools_by_tools_config(self, tools_config: list[dict], account_id=None) -> list[BaseTool]:
         """根据传递的工具配置列表获取langchain工具列表"""
         # 1.循环遍历所有工具配置列表信息
         tools = []
@@ -130,12 +134,12 @@ class AppConfigService(BaseService):
             else:
                 # 4.API工具，首先根据id找到ApiTool记录，然后创建示例
                 api_tool = self.get(ApiTool, tool["tool"]["id"])
-                if not api_tool:
+                if not api_tool or api_tool.account_id != (account_id or owner_id()):
                     continue
                 tools.append(
                     self.api_provider_manager.get_tool(
                         ToolEntity(
-                            id=str(api_tool.id),
+                            id=str(api_tool.id), account_id=str(api_tool.account_id),
                             name=api_tool.name,
                             url=api_tool.url,
                             method=api_tool.method,
@@ -148,11 +152,12 @@ class AppConfigService(BaseService):
 
         return tools
 
-    def get_langchain_tools_by_workflow_ids(self, workflow_ids: list[UUID]) -> list[BaseTool]:
+    def get_langchain_tools_by_workflow_ids(self, workflow_ids: list[UUID], account_id=None) -> list[BaseTool]:
         """根据传递的工作流配置列表获取langchain工具列表"""
         # 1.根据传递的工作流id查询工作流记录信息
         workflow_records = self.db.session.query(Workflow).filter(
-            Workflow.id.in_(workflow_ids),
+            Workflow.account_id == (account_id or owner_id()),
+            Workflow.id.in_([UUID(str(value)) for value in workflow_ids]),
             Workflow.status == WorkflowStatus.PUBLISHED,
         ).all()
 
@@ -181,7 +186,9 @@ class AppConfigService(BaseService):
             tools: list[dict],
             workflows: list[dict],
             datasets: list[dict],
-            app_config: Union[AppConfig, AppConfigVersion]
+            app_config: Union[AppConfig, AppConfigVersion],
+            *,
+            provider_owner_id: UUID,
     ) -> dict[str, Any]:
         """根据传递的插件列表、工作流列表、知识库列表以及应用配置创建字典信息"""
         return {
@@ -198,13 +205,14 @@ class AppConfigService(BaseService):
             "opening_questions": app_config.opening_questions,
             "speech_to_text": app_config.speech_to_text,
             "text_to_speech": app_config.text_to_speech,
+            "provider_owner_id": provider_owner_id,
             "suggested_after_answer": app_config.suggested_after_answer,
             "review_config": app_config.review_config,
             "updated_at": datetime_to_timestamp(app_config.updated_at),
             "created_at": datetime_to_timestamp(app_config.created_at),
         }
 
-    def _process_and_validate_tools(self, origin_tools: list[dict]) -> tuple[list[dict], list[dict]]:
+    def _process_and_validate_tools(self, origin_tools: list[dict], account_id=None) -> tuple[list[dict], list[dict]]:
         """根据传递的原始工具信息进行处理和校验"""
         # 1.循环遍历工具列表删除已被删除的工具
         validate_tools = []
@@ -259,7 +267,7 @@ class AppConfigService(BaseService):
                     ApiTool.provider_id == tool["provider_id"],
                     ApiTool.name == tool["tool_id"],
                 ).one_or_none()
-                if not tool_record:
+                if not tool_record or tool_record.account_id != (account_id or owner_id()):
                     continue
 
                 # 8.数据校验通过，往validate_tools中添加数据
@@ -287,11 +295,11 @@ class AppConfigService(BaseService):
 
         return tools, validate_tools
 
-    def _process_and_validate_datasets(self, origin_datasets: list[dict]) -> tuple[list[dict], list[dict]]:
+    def _process_and_validate_datasets(self, origin_datasets: list[dict], account_id=None) -> tuple[list[dict], list[dict]]:
         """根据传递的知识库并返回知识库配置与校验后的数据"""
         # 1.校验知识库配置列表，如果引用了不存在的/被删除的知识库，则需要剔除数据并更新，同时获取知识库的额外信息
         datasets = []
-        dataset_records = self.db.session.query(Dataset).filter(Dataset.id.in_(origin_datasets)).all()
+        dataset_records = self.db.session.query(Dataset).filter(Dataset.id.in_([UUID(str(value)) for value in origin_datasets]), Dataset.account_id == (account_id or owner_id())).all()
         dataset_dict = {str(dataset_record.id): dataset_record for dataset_record in dataset_records}
         dataset_sets = set(dataset_dict.keys())
 
@@ -384,12 +392,13 @@ class AppConfigService(BaseService):
 
         return model_config
 
-    def _process_and_validate_workflows(self, origin_workflows: list[UUID]) -> tuple[list[dict], list[UUID]]:
+    def _process_and_validate_workflows(self, origin_workflows: list[UUID], account_id=None) -> tuple[list[dict], list[UUID]]:
         """根据传递的工作流列表并返回工作流配置和校验后的数据"""
         # 1.校验工作流配置列表，如果引用了不存在/被删除的工作流，则需要提出数据并更新，同时获取工作流的额外信息
         workflows = []
         workflow_records = self.db.session.query(Workflow).filter(
-            Workflow.id.in_(origin_workflows),
+            Workflow.account_id == (account_id or owner_id()),
+            Workflow.id.in_([UUID(str(value)) for value in origin_workflows]),
             Workflow.status == WorkflowStatus.PUBLISHED,
         ).all()
         workflow_dict = {str(workflow_record.id): workflow_record for workflow_record in workflow_records}

@@ -23,7 +23,7 @@ class ToolNode(BaseNode):
     node_data: ToolNodeData
     _tool: BaseTool = PrivateAttr(None)
 
-    def __init__(self, *args: Any, **kwargs: Any):
+    def __init__(self, *args: Any, account_id=None, **kwargs: Any):
         """构造函数，完成对内置工具的初始化"""
         # 1.调用父类构造函数完成数据初始化
         super().__init__(*args, **kwargs)
@@ -49,6 +49,7 @@ class ToolNode(BaseNode):
 
             # 6.根据传递的提供者名字+工具名字查询工具
             api_tool = db.session.query(ApiTool).filter(
+                ApiTool.account_id == account_id,
                 ApiTool.provider_id == self.node_data.provider_id,
                 ApiTool.name == self.node_data.tool_id
             ).one_or_none()
@@ -61,6 +62,7 @@ class ToolNode(BaseNode):
 
             # 8.创建API工具提供者并赋值
             self._tool = api_provider_manager.get_tool(ToolEntity(
+                account_id=str(api_tool.account_id),
                 id=str(api_tool.id),
                 name=api_tool.name,
                 url=api_tool.url,

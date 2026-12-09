@@ -57,7 +57,7 @@ class WebAppService(BaseService):
 
         # 2.根据App基础信息构建LLM
         app_config = self.app_config_service.get_app_config(app)
-        llm = self.language_model_service.load_language_model(app_config.get("model_config", {}))
+        llm = self.language_model_service.load_language_model(app_config.get("model_config", {}), account_id=app.account_id)
 
         # 3.提取信息并返回
         return {
@@ -116,7 +116,7 @@ class WebAppService(BaseService):
         )
 
         # 6.从语言模型管理器中加载大语言模型
-        llm = self.language_model_service.load_language_model(app_config.get("model_config", {}))
+        llm = self.language_model_service.load_language_model(app_config.get("model_config", {}), account_id=app.account_id)
 
         # 7.实例化TokenBufferMemory用于提取短期记忆
         token_buffer_memory = TokenBufferMemory(
@@ -129,7 +129,7 @@ class WebAppService(BaseService):
         )
 
         # 8.将草稿配置中的tools转换成LangChain工具
-        tools = self.app_config_service.get_langchain_tools_by_tools_config(app_config["tools"])
+        tools = self.app_config_service.get_langchain_tools_by_tools_config(app_config["tools"], account_id=app.account_id)
 
         # 9.检测是否关联了知识库
         if app_config["datasets"]:
@@ -146,7 +146,7 @@ class WebAppService(BaseService):
         # 11.检测是否关联工作流，如果关联了工作流则将工作流构建成工具添加到tools中
         if app_config["workflows"]:
             workflow_tools = self.app_config_service.get_langchain_tools_by_workflow_ids(
-                [workflow["id"] for workflow in app_config["workflows"]]
+                [workflow["id"] for workflow in app_config["workflows"]], account_id=app.account_id
             )
             tools.extend(workflow_tools)
 

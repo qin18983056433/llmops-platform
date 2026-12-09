@@ -290,8 +290,12 @@ class McpService:
             self.db.session.query(ApiTool).filter_by(provider_id=provider.id).delete()
             self.db.session.delete(provider)
 
-    def build_tool(self, tool_id):
-        record = self.db.session.query(ApiTool).filter_by(id=tool_id, method="MCP").one_or_none()
+    def build_tool(self, tool_id, account_id=None):
+        from internal.lib.workspace_context import owner_id
+        identity = account_id or owner_id()
+        if not identity:
+            raise NotFoundException("缺少工具所属工作区")
+        record = self.db.session.query(ApiTool).filter_by(id=tool_id, method="MCP", account_id=identity).one_or_none()
         if not record:
             raise NotFoundException("MCP 工具已删除，请刷新应用配置")
         provider = record.provider

@@ -11,6 +11,7 @@ __pycache__
 api/storage/log/
 api/storage/memory/
 api/tmp/
+*.rotation-tmp
 api/venv/
 api/test/storage/
 api/.env

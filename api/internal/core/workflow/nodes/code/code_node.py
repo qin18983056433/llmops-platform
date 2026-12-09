@@ -60,6 +60,8 @@ class CodeNode(BaseNode):
     def _execute_function(cls, code: str, *args, **kwargs):
         """执行Python函数代码"""
         try:
+            if not isinstance(code,str) or len(code.encode("utf-8")) > 65536:
+                raise FailException("代码内容不能超过 64KB")
             # 1.解析代码为AST(抽象语法树)
             tree = ast.parse(code)
 

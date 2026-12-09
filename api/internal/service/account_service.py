@@ -27,7 +27,10 @@ class AccountService(BaseService):
 
     def get_account(self, account_id: UUID) -> Account:
         """根据id获取指定的账号模型"""
-        return self.get(Account, account_id)
+        try:
+            return self.get(Account, UUID(str(account_id)))
+        except (TypeError, ValueError):
+            return None
 
     def get_account_oauth_by_provider_name_and_openid(
             self,
@@ -61,6 +64,7 @@ class AccountService(BaseService):
         base64_password_hashed = base64.b64encode(password_hashed).decode()
 
         # 3.更新账号信息
+        self.jwt_service.revoke_account(account.id)
         self.update_account(account, password=base64_password_hashed, password_salt=base64_salt)
 
         return account
@@ -93,6 +97,7 @@ class AccountService(BaseService):
             "exp": expire_at,
         }
         access_token = self.jwt_service.generate_token(payload)
+        expire_at = payload["exp"]
 
         # 4.更新账号的登录信息
         self.update(

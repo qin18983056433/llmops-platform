@@ -96,11 +96,8 @@ onMounted(() => {
             :icon="`${apiPrefix}/builtin-tools/${builtinTool.name}/icon`"
             kind="tool"
             :background="builtinTool.background"
-            :created-at="builtinTool.created_at"
             @select="showIdx = Number(idx)"
-          >
-            <template #footer>{{ builtinTool.tools.length }} 个工具</template>
-          </store-card>
+          />
         </a-col>
         <!-- 没数据的UI状态 -->
         <a-col v-if="filterBuiltinTools.length === 0" :span="24">

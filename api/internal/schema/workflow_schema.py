@@ -12,6 +12,12 @@ from internal.model import Workflow
 from pkg.paginator import PaginatorReq
 
 
+def workflow_icon(form, field):
+    if field.data == "/icons/apps/workflow.svg":
+        return
+    URL(message="工作流图标必须是图片URL地址")(form, field)
+
+
 class CreateWorkflowReq(FlaskForm):
     """创建工作流基础请求"""
     name = StringField("name", validators=[
@@ -25,7 +31,7 @@ class CreateWorkflowReq(FlaskForm):
     ])
     icon = StringField("icon", validators=[
         DataRequired("工作流图标不能为空"),
-        URL(message="工作流图标必须是图片URL地址"),
+        workflow_icon,
     ])
     description = StringField("description", validators=[
         DataRequired("工作流描述不能为空"),
@@ -46,7 +52,7 @@ class UpdateWorkflowReq(FlaskForm):
     ])
     icon = StringField("icon", validators=[
         DataRequired("工作流图标不能为空"),
-        URL(message="工作流图标必须是图片URL地址"),
+        workflow_icon,
     ])
     description = StringField("description", validators=[
         DataRequired("工作流描述不能为空"),

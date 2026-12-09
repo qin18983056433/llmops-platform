@@ -102,7 +102,8 @@ class Workflow(BaseTool):
             elif node.node_type == NodeType.LLM:
                 graph.add_node(
                     node_flag,
-                    NodeClasses[NodeType.LLM](node_data=node),
+                    NodeClasses[NodeType.LLM](node_data=node, provider_owner_id=self._workflow_config.account_id,
+                                              flask_app=current_app._get_current_object()),
                 )
             elif node.node_type == NodeType.TEMPLATE_TRANSFORM:
                 graph.add_node(
@@ -126,7 +127,7 @@ class Workflow(BaseTool):
             elif node.node_type == NodeType.TOOL:
                 graph.add_node(
                     node_flag,
-                    NodeClasses[NodeType.TOOL](node_data=node),
+                    NodeClasses[NodeType.TOOL](node_data=node, account_id=self._workflow_config.account_id),
                 )
             elif node.node_type == NodeType.HTTP_REQUEST:
                 graph.add_node(

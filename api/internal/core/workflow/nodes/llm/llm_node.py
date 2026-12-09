@@ -5,6 +5,8 @@ from typing import Optional
 
 from jinja2 import Template
 from langchain_core.runnables import RunnableConfig
+from langchain_core.pydantic_v1 import PrivateAttr
+from internal.lib.workspace_context import workspace_scope
 
 from internal.core.workflow.entities.node_entity import NodeResult, NodeStatus
 from internal.core.workflow.entities.workflow_entity import WorkflowState
@@ -17,7 +19,21 @@ class LLMNode(BaseNode):
     """大语言模型节点"""
     node_data: LLMNodeData
 
-    def invoke(self, state: WorkflowState, config: Optional[RunnableConfig] = None) -> WorkflowState:
+    _provider_owner = PrivateAttr(None)
+    _flask_app = PrivateAttr(None)
+
+    def __init__(self, *, provider_owner_id=None, flask_app=None, **kwargs):
+        super().__init__(**kwargs)
+        self._provider_owner = provider_owner_id
+        self._flask_app = flask_app
+
+    def invoke(self, state, config=None):
+        from contextlib import nullcontext
+        with self._flask_app.app_context() if self._flask_app else nullcontext():
+            with workspace_scope(self._provider_owner):
+                return self._invoke_with_owner(state, config)
+
+    def _invoke_with_owner(self, state: WorkflowState, config: Optional[RunnableConfig] = None) -> WorkflowState:
         """大语言模型节点调用工具，根据输入字段+预设prompt生成对应内容后输出"""
         # 1.提取节点中的输入数据
         start_at = time.perf_counter()

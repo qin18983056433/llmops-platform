@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 from dataclasses import dataclass
+from internal.lib.workspace_context import resource_scope
 
 from injector import inject
 
@@ -41,7 +42,7 @@ class BuiltinAppService(BaseService):
         with self.db.auto_commit():
             # 3.创建应用信息
             app = App(
-                account_id=account.id,
+                account_id=resource_scope(account),
                 status=AppStatus.DRAFT,
                 **builtin_app.model_dump(include={"name", "icon", "description"})
             )

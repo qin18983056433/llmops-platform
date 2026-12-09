@@ -20,7 +20,9 @@ from internal.core.language_model.language_model_manager import LanguageModelMan
 from internal.core.language_model.providers.openai.chat import Chat
 from internal.core.memory import TokenBufferMemory
 from internal.entity.conversation_entity import InvokeFrom, MessageStatus
-from internal.model import Account, Message
+from internal.model import Account, Message, Conversation, WorkspaceConversation
+from internal.lib.workspace_context import resource_scope
+from internal.lib.provider_settings import sdk_kwargs, model_default
 from internal.schema.assistant_agent_schema import GetAssistantAgentMessagesWithPageReq, AssistantAgentChat
 from internal.task.app_task import auto_create_app
 from pkg.paginator import Paginator
@@ -39,13 +41,28 @@ class AssistantAgentService(BaseService):
     conversation_service: ConversationService
     language_model_manager: LanguageModelManager
 
+    def workspace_conversation(self, account):
+        selected = resource_scope(account)
+        if selected == account.id:
+            return account.assistant_agent_conversation
+        mapping = self.db.session.query(WorkspaceConversation).filter_by(owner_id=selected, account_id=account.id).one_or_none()
+        if mapping:
+            return self.db.session.get(Conversation, mapping.conversation_id)
+        with self.db.auto_commit():
+            conversation = Conversation(app_id=current_app.config["ASSISTANT_AGENT_ID"], name="New Conversation",
+                                        invoke_from=InvokeFrom.ASSISTANT_AGENT, created_by=account.id)
+            self.db.session.add(conversation)
+            self.db.session.flush()
+            self.db.session.add(WorkspaceConversation(owner_id=selected, account_id=account.id, conversation_id=conversation.id))
+        return conversation
+
     def chat(self, req: AssistantAgentChat, account: Account) -> Generator:
         """传递query与账号实现与辅助Agent进行会话"""
         # 1.获取辅助Agent对应的id
         assistant_agent_id = current_app.config.get("ASSISTANT_AGENT_ID")
 
         # 2.获取当前应用的调试会话信息
-        conversation = account.assistant_agent_conversation
+        conversation = self.workspace_conversation(account)
 
         # 3.新建一条消息记录
         message = self.create(
@@ -60,15 +77,16 @@ class AssistantAgentService(BaseService):
         )
 
         # Use the configured model's capabilities and official pricing metadata.
-        model = self.language_model_manager.get_provider("openai").get_model_entity(
-            current_app.config["ASSISTANT_AGENT_MODEL"]
-        )
-        llm = Chat(
-            **model.attributes,
-            **{parameter.name: parameter.default for parameter in model.parameters},
-            features=model.features,
-            metadata=model.metadata,
-        )
+        model_name = model_default("assistant_model", "ASSISTANT_AGENT_MODEL", "gpt-6.1-terra")
+        provider = self.language_model_manager.get_provider("openai")
+        model = provider.model_entity_map.get(model_name)
+        if model:
+            options = {**model.attributes, **{p.name: p.default for p in model.parameters},
+                       "features": model.features, "metadata": model.metadata}
+        else:
+            from internal.core.language_model.entities.model_entity import ModelFeature
+            options = {"model": model_name, "max_tokens": 8192, "features": [ModelFeature.TOOL_CALL]}
+        llm = Chat(**options, **sdk_kwargs("openai"))
 
         # 5.实例化TokenBufferMemory用于提取短期记忆
         token_buffer_memory = TokenBufferMemory(
@@ -81,7 +99,7 @@ class AssistantAgentService(BaseService):
         # 6.将草稿配置中的tools转换成LangChain工具
         tools = [
             self.faiss_service.convert_faiss_to_tool(),
-            self.convert_create_app_to_tool(account.id),
+            self.convert_create_app_to_tool(resource_scope(account)),
         ]
 
         # 7.构建Agent智能体，使用FunctionCallAgent
@@ -149,7 +167,7 @@ class AssistantAgentService(BaseService):
         self.conversation_service.save_agent_thoughts(
             account_id=account.id,
             app_id=assistant_agent_id,
-            app_config={"long_term_memory": {"enable": True}},
+            app_config={"long_term_memory": {"enable": True}, "provider_owner_id": resource_scope(account)},
             conversation_id=conversation.id,
             message_id=message.id,
             agent_thoughts=[agent_thought for agent_thought in agent_thoughts.values()],
@@ -165,7 +183,7 @@ class AssistantAgentService(BaseService):
     ) -> tuple[list[Message], Paginator]:
         """根据传递的请求+账号获取与辅助Agent对话的消息分页列表"""
         # 1.获取应用的调试会话
-        conversation = account.assistant_agent_conversation
+        conversation = self.workspace_conversation(account)
 
         # 2.构建分页器并构建游标条件
         paginator = Paginator(db=self.db, req=req)
@@ -189,7 +207,12 @@ class AssistantAgentService(BaseService):
 
     def delete_conversation(self, account: Account) -> None:
         """根据传递的账号，清空辅助Agent智能体会话消息列表"""
-        self.update(account, assistant_agent_conversation_id=None)
+        selected = resource_scope(account)
+        if selected == account.id:
+            self.update(account, assistant_agent_conversation_id=None)
+        else:
+            with self.db.auto_commit():
+                self.db.session.query(WorkspaceConversation).filter_by(owner_id=selected, account_id=account.id).delete()
 
     @classmethod
     def convert_create_app_to_tool(cls, account_id: UUID) -> BaseTool:

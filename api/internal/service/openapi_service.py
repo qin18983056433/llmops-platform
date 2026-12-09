@@ -94,7 +94,7 @@ class OpenAPIService(BaseService):
         })
 
         # 9.从语言模型中根据模型配置获取模型实例
-        llm = self.language_model_service.load_language_model(app_config.get("model_config", {}))
+        llm = self.language_model_service.load_language_model(app_config.get("model_config", {}), account_id=app.account_id)
 
         # 10.实例化TokenBufferMemory用于提取短期记忆
         token_buffer_memory = TokenBufferMemory(
@@ -107,7 +107,7 @@ class OpenAPIService(BaseService):
         )
 
         # 11.将草稿配置中的tools转换成LangChain工具
-        tools = self.app_config_service.get_langchain_tools_by_tools_config(app_config["tools"])
+        tools = self.app_config_service.get_langchain_tools_by_tools_config(app_config["tools"], account_id=app.account_id)
 
         # 12.检测是否关联了知识库
         if app_config["datasets"]:
@@ -124,7 +124,7 @@ class OpenAPIService(BaseService):
         # 14.检测是否关联工作流，如果关联了工作流则将工作流构建成工具添加到tools中
         if app_config["workflows"]:
             workflow_tools = self.app_config_service.get_langchain_tools_by_workflow_ids(
-                [workflow["id"] for workflow in app_config["workflows"]]
+                [workflow["id"] for workflow in app_config["workflows"]], account_id=app.account_id
             )
             tools.extend(workflow_tools)
 

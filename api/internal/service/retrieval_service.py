@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from uuid import UUID
 
+from internal.lib.workspace_context import workspace_scope
 from flask import Flask
 from injector import inject
 from langchain.retrievers import EnsembleRetriever
@@ -125,7 +126,7 @@ class RetrievalService(BaseService):
         def dataset_retrieval(query: str) -> str:
             """如果需要搜索扩展的知识库内容，当你觉得用户的提问超过你的知识范围时，可以尝试调用该工具，输入为搜索query语句，返回数据为检索内容字符串"""
             # 1.调用search_in_datasets检索得到LangChain文档列表
-            with flask_app.app_context():
+            with flask_app.app_context(), workspace_scope(account_id):
                 documents = self.search_in_datasets(
                     dataset_ids=dataset_ids,
                     query=query,

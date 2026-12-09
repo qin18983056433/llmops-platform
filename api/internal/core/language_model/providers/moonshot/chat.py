@@ -8,8 +8,9 @@ class Chat(OpenAIChat):
     """月之暗面聊天模型"""
 
     def __init__(self, *args, **kwargs):
-        super().__init__(*args, api_key=os.getenv("MOONSHOT_API_KEY"),
-                         base_url=os.getenv("MOONSHOT_API_BASE", "https://api.moonshot.cn/v1"), **kwargs)
+        kwargs.setdefault("api_key", os.getenv("MOONSHOT_API_KEY"))
+        kwargs.setdefault("base_url", os.getenv("MOONSHOT_API_BASE", "https://api.moonshot.cn/v1"))
+        super().__init__(*args, **kwargs)
 
     @property
     def _default_params(self):

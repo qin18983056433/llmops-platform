@@ -3,7 +3,7 @@
 import time
 from typing import Optional
 
-import requests
+from internal.lib.safe_http import request as safe_request
 from langchain_core.runnables import RunnableConfig
 
 from internal.core.workflow.entities.node_entity import NodeResult, NodeStatus
@@ -37,15 +37,7 @@ class HttpRequestNode(BaseNode):
             inputs_dict[input.meta.get("type")][input.name] = _inputs_dict.get(input.name)
 
         # 3.请求方法映射
-        request_methods = {
-            HttpRequestMethod.GET: requests.get,
-            HttpRequestMethod.POST: requests.post,
-            HttpRequestMethod.PUT: requests.put,
-            HttpRequestMethod.PATCH: requests.patch,
-            HttpRequestMethod.DELETE: requests.delete,
-            HttpRequestMethod.HEAD: requests.head,
-            HttpRequestMethod.OPTIONS: requests.options,
-        }
+        request_methods = {method: (lambda url, _method=method, **kw: safe_request(_method.value, url, **kw)) for method in HttpRequestMethod}
 
         # 4.根据传递的method+url发起请求
         request_method = request_methods[self.node_data.method]
@@ -54,7 +46,6 @@ class HttpRequestNode(BaseNode):
                 self.node_data.url,
                 headers=inputs_dict[HttpRequestInputType.HEADERS],
                 params=inputs_dict[HttpRequestInputType.PARAMS],
-                timeout=(10, 60),
             )
         else:
             # 5.其他请求方法需携带body参数
@@ -63,7 +54,6 @@ class HttpRequestNode(BaseNode):
                 headers=inputs_dict[HttpRequestInputType.HEADERS],
                 params=inputs_dict[HttpRequestInputType.PARAMS],
                 data=inputs_dict[HttpRequestInputType.BODY],
-                timeout=(10, 60),
             )
 
         # 6.获取响应文本和状态码

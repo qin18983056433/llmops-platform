@@ -3,7 +3,7 @@
 import time
 from typing import Optional
 
-from jinja2 import Template
+from internal.lib.safe_template import render
 from langchain_core.runnables import RunnableConfig
 
 from internal.core.workflow.entities.node_entity import NodeResult, NodeStatus
@@ -24,8 +24,7 @@ class TemplateTransformNode(BaseNode):
         inputs_dict = extract_variables_from_state(self.node_data.inputs, state)
 
         # 2.使用jinja2格式模板信息
-        template = Template(self.node_data.template)
-        template_value = template.render(**inputs_dict)
+        template_value = render(self.node_data.template, inputs_dict)
 
         # 3.提取并构建输出数据结构
         outputs = {"output": template_value}

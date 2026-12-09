@@ -5,16 +5,26 @@ import time
 from urllib.parse import urlencode, urlsplit, urlunsplit
 
 from websocket import create_connection
+from internal.lib.provider_settings import read_config
+from internal.lib.mcp_client import target
 
 
 def speech_chunks(text: str, voice: str):
-    base = urlsplit(os.getenv("REALTIME_API_BASE") or os.getenv("OPENAI_API_BASE") or "https://api.openai.com/v1")
+    config = read_config("openai")
+    base = urlsplit(config["base_url"] if config else (os.getenv("REALTIME_API_BASE") or os.getenv("OPENAI_API_BASE") or "https://api.openai.com/v1"))
     scheme = "wss" if base.scheme in {"https", "wss"} else "ws"
     query = urlencode({"model": os.getenv("SPEECH_MODEL", "gpt-realtime-2.1-mini")})
     url = urlunsplit((scheme, base.netloc, base.path.rstrip("/") + "/realtime", query, ""))
     voice = {"fable": "ballad", "onyx": "cedar", "nova": "coral"}.get(voice, voice)
     timeout = float(os.getenv("MODEL_REQUEST_TIMEOUT", "60"))
-    connection = create_connection(url, header=[f"Authorization: Bearer {os.getenv('OPENAI_API_KEY', '')}"], timeout=timeout)
+    key = config["api_key"] if config else os.getenv("OPENAI_API_KEY", "")
+    options = {}
+    if config:
+        pinned, hostname, host_header = target(urlunsplit(("https" if scheme == "wss" else "http", base.netloc, base.path, "", "")), "MODEL_PROVIDER_ALLOWED_HOSTS")
+        address = urlsplit(pinned).netloc
+        url = urlunsplit((scheme, address, base.path.rstrip("/") + "/realtime", query, ""))
+        options = {"host": host_header, "sslopt": {"server_hostname": hostname, "check_hostname": True}, "http_no_proxy": ["*"]}
+    connection = create_connection(url, header=[f"Authorization: Bearer {key}"], timeout=timeout, **options)
     try:
         connection.send(json.dumps({"type": "response.create", "response": {
             "conversation": "none", "output_modalities": ["audio"],

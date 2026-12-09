@@ -5,9 +5,47 @@ import { onMounted, ref, watch } from 'vue'
 import { useAccountStore } from '@/stores/account'
 import { useRoute } from 'vue-router'
 import CreateOrUpdateWorkflowModal from '@/views/space/workflows/components/CreateOrUpdateWorkflowModal.vue'
+import ImportWorkflowModal from './components/ImportWorkflowModal.vue'
+import { exportWorkflowTemplate } from '@/services/workflow'
+import { Modal, Message } from '@arco-design/web-vue'
+import { useWorkspaceStore } from '@/stores/workspace'
 
 // 1.定义页面所需数据
 const route = useRoute()
+const workspace = useWorkspaceStore()
+const importVisible = ref(false)
+const exporting = ref(false)
+async function exportTemplate(id: string) {
+  exporting.value = true
+  try {
+    const data = (await exportWorkflowTemplate(id)).data
+    Modal.confirm({
+      title: '导出当前草稿模板',
+      content: [
+        ...data.warnings,
+        '模板包含提示词、代码和业务配置，下载后请检查并移除其中自行填写的敏感内容再分享。',
+      ].join('\n'),
+      onOk: () => {
+        const url = URL.createObjectURL(
+          new Blob([data.content], { type: 'application/json;charset=utf-8' }),
+        )
+        const link = document.createElement('a')
+        link.href = url
+        link.download = data.filename
+        link.click()
+        setTimeout(() => URL.revokeObjectURL(url), 1000)
+        Message.success('模板已下载')
+      },
+    })
+  } catch {
+    /* Request helper displays server errors. */
+  } finally {
+    exporting.value = false
+  }
+}
+async function imported() {
+  await loadWorkflows(String(route.query?.search_word ?? ''), '', true)
+}
 const props = defineProps({
   createType: { type: String, default: '', required: true },
 })
@@ -64,6 +102,9 @@ watch(
     class="block h-full w-full scrollbar-w-none overflow-scroll"
     @scroll="handleScroll"
   >
+    <div v-if="workspace.current?.role !== 'viewer'" class="flex justify-end mb-4">
+      <a-button class="rounded-lg" @click="importVisible = true">从模板导入工作流</a-button>
+    </div>
     <!-- 底部工作流列表 -->
     <a-row :gutter="[20, 20]" class="flex-1">
       <!-- 有数据的UI状态 -->
@@ -101,6 +142,9 @@ watch(
                   </template>
                 </a-button>
                 <template #content>
+                  <a-doption :disabled="exporting" @click="exportTemplate(workflow.id)"
+                    >导出模板</a-doption
+                  >
                   <a-doption
                     @click="
                       () => {
@@ -164,6 +208,7 @@ watch(
         <div class="text-gray-400 my-4">数据已加载完成</div>
       </a-col>
     </a-row>
+    <import-workflow-modal v-model:visible="importVisible" @imported="imported" />
     <!-- 新建/修改模态窗 -->
     <create-or-update-workflow-modal
       v-model:visible="createOrUpdateWorkflowModalVisible"

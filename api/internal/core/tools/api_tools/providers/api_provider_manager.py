@@ -3,7 +3,8 @@
 from dataclasses import dataclass
 from typing import Type, Optional, Callable
 
-import requests
+from internal.lib.safe_http import request as safe_request
+from urllib.parse import quote
 from injector import inject
 from langchain_core.tools import BaseTool, StructuredTool
 from pydantic import BaseModel, create_model, Field
@@ -46,14 +47,13 @@ class ApiProviderManager(BaseModel):
                 parameters[parameter.get("in", ParameterIn.QUERY)][key] = value
 
             # 6.构建request请求并返回采集的内容
-            return requests.request(
+            return safe_request(
                 method=tool_entity.method,
-                url=tool_entity.url.format(**parameters[ParameterIn.PATH]),
+                url=tool_entity.url.format(**{k: quote(str(v), safe="") for k,v in parameters[ParameterIn.PATH].items()}),
                 params=parameters[ParameterIn.QUERY],
                 json=parameters[ParameterIn.REQUEST_BODY],
                 headers={**header_map, **parameters[ParameterIn.HEADER]},
                 cookies=parameters[ParameterIn.COOKIE],
-                timeout=(10, 60),
             ).text
 
         return tool_func
@@ -80,7 +80,7 @@ class ApiProviderManager(BaseModel):
         if tool_entity.method == "MCP":
             from app.http.module import injector
             from internal.service.mcp_service import McpService
-            return injector.get(McpService).build_tool(tool_entity.id)
+            return injector.get(McpService).build_tool(tool_entity.id, account_id=tool_entity.account_id)
         return StructuredTool.from_function(
             func=self._create_tool_func_from_tool_entity(tool_entity),
             name=f"{tool_entity.id}_{tool_entity.name}",

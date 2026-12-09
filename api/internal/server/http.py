@@ -40,6 +40,7 @@ class Http(Flask):
 
         # 2.初始化应用配置
         self.config.from_object(conf)
+        self.config["MAX_CONTENT_LENGTH"] = 32 * 1024 * 1024
 
         # 3.注册绑定异常错误处理
         self.register_error_handler(Exception, self._register_error_handler)
@@ -56,7 +57,7 @@ class Http(Flask):
         # 5.解决前后端跨域问题
         CORS(self, resources={
             r"/*": {
-                "origins": "*",
+                "origins": [origin.strip() for origin in os.getenv("CORS_ALLOWED_ORIGINS", "http://localhost:5172,http://127.0.0.1:5172").split(",") if origin.strip()],
                 "supports_credentials": True,
                 # "methods": ["GET", "POST"],
                 # "allow_headers": ["Content-Type"],
@@ -68,6 +69,10 @@ class Http(Flask):
 
         # 7.注册应用路由
         router.register_router(self)
+        from internal.lib.request_security import guard, finish, teardown
+        self.before_request(guard)
+        self.after_request(finish)
+        self.teardown_request(teardown)
         self.add_url_rule("/health", endpoint="health", view_func=lambda: json(Response(data={"status": "ok"})))
 
     def _register_error_handler(self, error: Exception):

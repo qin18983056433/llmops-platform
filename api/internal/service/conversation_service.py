@@ -4,6 +4,7 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime
 from threading import Thread
+from internal.lib.workspace_context import owner_id, workspace_scope
 from typing import Any
 from uuid import UUID
 
@@ -220,6 +221,7 @@ class ConversationService(BaseService):
                         kwargs={
                             "flask_app": current_app._get_current_object(),
                             "conversation_id": conversation.id,
+                            "provider_owner_id": app_config.get("provider_owner_id") or owner_id(),
                             "query": message.query,
                             "answer": agent_thought.answer,
                         },
@@ -232,6 +234,7 @@ class ConversationService(BaseService):
                         kwargs={
                             "flask_app": current_app._get_current_object(),
                             "conversation_id": conversation.id,
+                            "provider_owner_id": app_config.get("provider_owner_id") or owner_id(),
                             "query": message.query,
                         }
                     ).start()
@@ -251,8 +254,9 @@ class ConversationService(BaseService):
             conversation_id: UUID,
             query: str,
             answer: str,
+            provider_owner_id=None,
     ):
-        with flask_app.app_context():
+        with flask_app.app_context(), workspace_scope(provider_owner_id):
             # 1.根据id获取会话
             conversation = self.get(Conversation, conversation_id)
 
@@ -273,10 +277,11 @@ class ConversationService(BaseService):
             self,
             flask_app: Flask,
             conversation_id: UUID,
-            query: str
+            query: str,
+            provider_owner_id=None,
     ) -> None:
         """生成会话名字并更新"""
-        with flask_app.app_context():
+        with flask_app.app_context(), workspace_scope(provider_owner_id):
             # 1.根据会话id获取会话
             conversation = self.get(Conversation, conversation_id)
 

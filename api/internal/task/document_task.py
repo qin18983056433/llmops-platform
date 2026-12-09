@@ -12,7 +12,13 @@ def build_documents(document_ids: list[UUID]) -> None:
     from internal.service.indexing_service import IndexingService
 
     indexing_service = injector.get(IndexingService)
-    indexing_service.build_documents(document_ids)
+    from internal.model import Document
+    from internal.lib.workspace_context import workspace_scope
+    for document_id in document_ids:
+        document = indexing_service.get(Document, document_id)
+        if document:
+            with workspace_scope(document.account_id):
+                indexing_service.build_documents([document_id])
 
 
 @shared_task
@@ -22,7 +28,12 @@ def update_document_enabled(document_id: UUID) -> None:
     from internal.service.indexing_service import IndexingService
 
     indexing_service = injector.get(IndexingService)
-    indexing_service.update_document_enabled(document_id)
+    from internal.model import Document
+    from internal.lib.workspace_context import workspace_scope
+    document = indexing_service.get(Document, document_id)
+    if document:
+        with workspace_scope(document.account_id):
+            indexing_service.update_document_enabled(document_id)
 
 
 @shared_task
@@ -32,4 +43,13 @@ def delete_document(dataset_id: UUID, document_id: UUID) -> None:
     from internal.service.indexing_service import IndexingService
 
     indexing_service = injector.get(IndexingService)
-    indexing_service.delete_document(dataset_id, document_id)
+    from internal.model import Dataset
+    from internal.lib.workspace_context import workspace_scope
+    dataset = indexing_service.get(Dataset, dataset_id)
+    if dataset:
+        with workspace_scope(dataset.account_id):
+            indexing_service.delete_document(dataset_id, document_id)
+    else:
+        # Vector and segment cleanup does not invoke models and must still run
+        # when the parent dataset was removed before this task started.
+        indexing_service.delete_document(dataset_id, document_id)

@@ -3,6 +3,7 @@
 import logging
 import uuid
 from dataclasses import dataclass
+from internal.lib.workspace_context import resource_scope
 from datetime import datetime
 from uuid import UUID
 
@@ -58,7 +59,7 @@ class SegmentService(BaseService):
         document = self.get(Document, document_id)
         if (
                 document is None
-                or document.account_id != account.id
+                or document.account_id != resource_scope(account)
                 or document.dataset_id != dataset_id
         ):
             raise NotFoundException("该知识库文档不存在，或无权限新增，请核实后重试")
@@ -83,7 +84,7 @@ class SegmentService(BaseService):
             position += 1
             segment = self.create(
                 Segment,
-                account_id=account.id,
+                account_id=resource_scope(account),
                 dataset_id=dataset_id,
                 document_id=document_id,
                 node_id=uuid.uuid4(),
@@ -158,7 +159,7 @@ class SegmentService(BaseService):
         segment = self.get(Segment, segment_id)
         if (
                 segment is None
-                or segment.account_id != account.id
+                or segment.account_id != resource_scope(account)
                 or segment.dataset_id != dataset_id
                 or segment.document_id != document_id
         ):
@@ -228,7 +229,7 @@ class SegmentService(BaseService):
         """根据传递的信息获取片段列表分页数据"""
         # 1.获取文档并校验权限
         document = self.get(Document, document_id)
-        if document is None or document.dataset_id != dataset_id or document.account_id != account.id:
+        if document is None or document.dataset_id != dataset_id or document.account_id != resource_scope(account):
             raise NotFoundException("该知识库文档不存在，或无权限查看，请核实后重试")
 
         # 2.构建分页查询器
@@ -252,7 +253,7 @@ class SegmentService(BaseService):
         segment = self.get(Segment, segment_id)
         if (
                 segment is None
-                or segment.account_id != account.id
+                or segment.account_id != resource_scope(account)
                 or segment.dataset_id != dataset_id
                 or segment.document_id != document_id
         ):
@@ -268,7 +269,7 @@ class SegmentService(BaseService):
         segment = self.get(Segment, segment_id)
         if (
                 segment is None
-                or segment.account_id != account.id
+                or segment.account_id != resource_scope(account)
                 or segment.dataset_id != dataset_id
                 or segment.document_id != document_id
         ):
@@ -331,7 +332,7 @@ class SegmentService(BaseService):
         segment = self.get(Segment, segment_id)
         if (
                 segment is None
-                or segment.account_id != account.id
+                or segment.account_id != resource_scope(account)
                 or segment.dataset_id != dataset_id
                 or segment.document_id != document_id
         ):

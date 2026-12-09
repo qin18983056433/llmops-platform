@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
+import { useWorkspaceStore } from '@/stores/workspace'
 import { useRoute } from 'vue-router'
 import {
   useCreateApiToolProvider,
@@ -17,6 +18,7 @@ import { type FileItem, Form, type ValidatedError } from '@arco-design/web-vue'
 
 // 1.定义额面所需数据
 const route = useRoute()
+const workspace = useWorkspaceStore()
 const props = defineProps({
   createType: { type: String, required: true },
 })
@@ -295,6 +297,7 @@ watch(
         </div>
         <!-- 编辑按钮 -->
         <a-button
+          v-if="workspace.canManage"
           :loading="getApiToolProviderLoading"
           type="dashed"
           long

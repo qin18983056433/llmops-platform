@@ -98,7 +98,7 @@ class DifyCatalogTests(unittest.TestCase):
         response = MagicMock()
         response.__enter__.return_value = response
         response.status_code = 302
-        with patch.object(adapters.requests, "get", return_value=response):
+        with patch("internal.lib.safe_http.request", return_value=response):
             with self.assertRaises(ValueError):
                 adapters._get("https://api.crossref.org/works")
             response.status_code = 200

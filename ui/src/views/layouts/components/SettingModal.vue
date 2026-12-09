@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
+import ProviderSettings from './ProviderSettings.vue'
+import MemberSettings from './MemberSettings.vue'
 import { useAccountStore } from '@/stores/account'
 import {
   useGetCurrentUser,
@@ -12,8 +14,9 @@ import { useUploadImage } from '@/hooks/use-upload-file'
 // 1.定义自定义组件所需数据
 const props = defineProps({
   visible: { type: Boolean, required: true },
+  tab: { type: String, default: 'account' },
 })
-const emits = defineEmits(['update:visible'])
+const emits = defineEmits(['update:visible', 'update:tab'])
 const updateName = ref(false)
 const updatePassword = ref(false)
 const accountStore = useAccountStore()
@@ -62,7 +65,7 @@ watch(
 </script>
 
 <template>
-  <a-modal :visible="visible" hide-title :footer="false" :width="1000" @cancel="handleCancel">
+  <a-modal :visible="visible" hide-title :footer="false" :width="1100" @cancel="handleCancel">
     <!-- 关闭按钮 -->
     <a-button
       type="text"
@@ -80,169 +83,180 @@ watch(
       <div class="w-[200px] border-r pr-5">
         <!-- 导航版标题 -->
         <div class="text-xl font-bold text-gray-900 mb-5">设置</div>
-        <!-- 导航列表 -->
         <div class="flex flex-col gap-2">
-          <div
-            class="cursor-pointer bg-gray-100 hover:bg-gray-200 rounded-lg h-8 leading-8 text-gray-700 hover:text-gray-900 px-4"
+          <button
+            v-for="item in [
+              { key: 'account', label: '账号设置' },
+              { key: 'provider', label: '模型供应商' },
+              { key: 'members', label: '成员管理' },
+            ]"
+            :key="item.key"
+            class="text-left rounded-lg h-9 px-4 text-gray-700 hover:bg-gray-100"
+            :class="{ 'bg-blue-50 text-blue-700 font-medium': tab === item.key }"
+            @click="emits('update:tab', item.key)"
           >
-            账号设置
-          </div>
+            {{ item.label }}
+          </button>
         </div>
       </div>
       <!-- 右侧内容 -->
-      <div class="flex-1 px-8">
-        <!-- 右侧标题 -->
-        <div class="text-xl font-bold text-gray-700 mb-5">账号设置</div>
-        <!-- 账号表单 -->
-        <a-form :model="{}" layout="vertical">
-          <a-form-item field="avatar">
-            <template #label>
-              <div class="flex items-center gap-1">
-                账号头像
-                <div class="text-red-700">*</div>
-              </div>
-            </template>
-            <a-upload
-              v-model:file-list="accountForm.fileList"
-              list-type="picture-card"
-              :limit="1"
-              image-preview
-              :custom-request="
-                (option) => {
-                  const uploadTask = async () => {
-                    // 1.提取数据并发起请求获取响应内容
-                    const { fileItem, onSuccess } = option
-                    await handleUploadImage(fileItem.file as File)
-                    accountForm.avatar = image_url
-                    onSuccess(image_url)
+      <div class="flex-1 min-w-0 px-8 max-h-[72vh] overflow-y-auto">
+        <template v-if="tab === 'account'">
+          <!-- 右侧标题 -->
+          <div class="text-xl font-bold text-gray-700 mb-5">账号设置</div>
+          <!-- 账号表单 -->
+          <a-form :model="{}" layout="vertical">
+            <a-form-item field="avatar">
+              <template #label>
+                <div class="flex items-center gap-1">
+                  账号头像
+                  <div class="text-red-700">*</div>
+                </div>
+              </template>
+              <a-upload
+                v-model:file-list="accountForm.fileList"
+                list-type="picture-card"
+                :limit="1"
+                image-preview
+                :custom-request="
+                  (option) => {
+                    const uploadTask = async () => {
+                      // 1.提取数据并发起请求获取响应内容
+                      const { fileItem, onSuccess } = option
+                      await handleUploadImage(fileItem.file as File)
+                      accountForm.avatar = image_url
+                      onSuccess(image_url)
 
-                    // 2.更新账号头像
-                    await handleUpdateAvatar(String(accountForm.avatar))
+                      // 2.更新账号头像
+                      await handleUpdateAvatar(String(accountForm.avatar))
 
-                    // 3.更新账号信息
-                    await updateAccount()
-                  }
-
-                  uploadTask()
-
-                  return {}
-                }
-              "
-            />
-          </a-form-item>
-          <a-form-item field="name">
-            <template #label>
-              <div class="flex items-center gap-1">
-                账号昵称
-                <div class="text-red-700">*</div>
-              </div>
-            </template>
-            <div v-if="updateName" class="flex items-center gap-2 w-full">
-              <!-- 左侧输入框 -->
-              <a-input
-                v-model="accountForm.name"
-                placeholder="请输入账号名称"
-                :default-value="accountStore.account.name"
-              />
-              <!-- 取消&保存 -->
-              <div class="flex items-center gap-1">
-                <a-button
-                  class="rounded-lg"
-                  @click="
-                    () => {
-                      updateName = false
-                      accountForm.name = accountStore.account.name
-                    }
-                  "
-                >
-                  取消
-                </a-button>
-                <a-button
-                  type="primary"
-                  class="rounded-lg"
-                  @click="
-                    async () => {
-                      // 发起请求更新账号名称
-                      await handleUpdateName(accountForm.name)
-
-                      // 成功更新则重新获取账号数据并隐藏输入框
+                      // 3.更新账号信息
                       await updateAccount()
-                      updateName = false
                     }
-                  "
-                >
-                  保存
-                </a-button>
-              </div>
-            </div>
-            <div v-else class="flex items-center gap-1">
-              <div class="">{{ accountStore.account.name }}</div>
-              <a-button size="mini" type="text" class="!text-gray-700" @click="updateName = true">
-                <template #icon>
-                  <icon-edit />
-                </template>
-              </a-button>
-            </div>
-          </a-form-item>
-          <a-form-item field="password">
-            <template #label>
-              <div class="flex items-center gap-1">
-                账号密码
-                <div class="text-red-700">*</div>
-              </div>
-            </template>
-            <div v-if="updatePassword" class="flex items-center gap-2 w-full">
-              <!-- 左侧输入框 -->
-              <a-input-password v-model="accountForm.password" placeholder="请输入账号密码" />
-              <!-- 取消&保存 -->
-              <div class="flex items-center gap-1">
-                <a-button
-                  class="rounded-lg"
-                  @click="
-                    () => {
-                      updatePassword = false
-                      accountForm.password = ''
-                    }
-                  "
-                >
-                  取消
-                </a-button>
-                <a-button
-                  type="primary"
-                  class="rounded-lg"
-                  @click="
-                    async () => {
-                      // 发起请求更新账号密码
-                      await handleUpdatePassword(accountForm.password)
 
-                      // 隐藏输入框并将输入框值清空
-                      accountForm.password = ''
-                      updatePassword = false
-                    }
-                  "
-                >
-                  保存
+                    uploadTask()
+
+                    return {}
+                  }
+                "
+              />
+            </a-form-item>
+            <a-form-item field="name">
+              <template #label>
+                <div class="flex items-center gap-1">
+                  账号昵称
+                  <div class="text-red-700">*</div>
+                </div>
+              </template>
+              <div v-if="updateName" class="flex items-center gap-2 w-full">
+                <!-- 左侧输入框 -->
+                <a-input
+                  v-model="accountForm.name"
+                  placeholder="请输入账号名称"
+                  :default-value="accountStore.account.name"
+                />
+                <!-- 取消&保存 -->
+                <div class="flex items-center gap-1">
+                  <a-button
+                    class="rounded-lg"
+                    @click="
+                      () => {
+                        updateName = false
+                        accountForm.name = accountStore.account.name
+                      }
+                    "
+                  >
+                    取消
+                  </a-button>
+                  <a-button
+                    type="primary"
+                    class="rounded-lg"
+                    @click="
+                      async () => {
+                        // 发起请求更新账号名称
+                        await handleUpdateName(accountForm.name)
+
+                        // 成功更新则重新获取账号数据并隐藏输入框
+                        await updateAccount()
+                        updateName = false
+                      }
+                    "
+                  >
+                    保存
+                  </a-button>
+                </div>
+              </div>
+              <div v-else class="flex items-center gap-1">
+                <div class="">{{ accountStore.account.name }}</div>
+                <a-button size="mini" type="text" class="!text-gray-700" @click="updateName = true">
+                  <template #icon>
+                    <icon-edit />
+                  </template>
                 </a-button>
               </div>
-            </div>
-            <div v-else class="flex items-center gap-1">
-              <div class="">******</div>
-              <a-button
-                size="mini"
-                type="text"
-                class="!text-gray-700"
-                @click="updatePassword = true"
-              >
-                <template #icon>
-                  <icon-edit />
-                </template>
-              </a-button>
-            </div>
-          </a-form-item>
-          <a-form-item field="email" label="绑定邮箱">
-            <a-input readonly v-model="accountForm.email" />
-          </a-form-item>
-        </a-form>
+            </a-form-item>
+            <a-form-item field="password">
+              <template #label>
+                <div class="flex items-center gap-1">
+                  账号密码
+                  <div class="text-red-700">*</div>
+                </div>
+              </template>
+              <div v-if="updatePassword" class="flex items-center gap-2 w-full">
+                <!-- 左侧输入框 -->
+                <a-input-password v-model="accountForm.password" placeholder="请输入账号密码" />
+                <!-- 取消&保存 -->
+                <div class="flex items-center gap-1">
+                  <a-button
+                    class="rounded-lg"
+                    @click="
+                      () => {
+                        updatePassword = false
+                        accountForm.password = ''
+                      }
+                    "
+                  >
+                    取消
+                  </a-button>
+                  <a-button
+                    type="primary"
+                    class="rounded-lg"
+                    @click="
+                      async () => {
+                        // 发起请求更新账号密码
+                        await handleUpdatePassword(accountForm.password)
+
+                        // 隐藏输入框并将输入框值清空
+                        accountForm.password = ''
+                        updatePassword = false
+                      }
+                    "
+                  >
+                    保存
+                  </a-button>
+                </div>
+              </div>
+              <div v-else class="flex items-center gap-1">
+                <div class="">******</div>
+                <a-button
+                  size="mini"
+                  type="text"
+                  class="!text-gray-700"
+                  @click="updatePassword = true"
+                >
+                  <template #icon>
+                    <icon-edit />
+                  </template>
+                </a-button>
+              </div>
+            </a-form-item>
+            <a-form-item field="email" label="绑定邮箱">
+              <a-input readonly v-model="accountForm.email" />
+            </a-form-item>
+          </a-form>
+        </template>
+        <provider-settings v-else-if="tab === 'provider'" />
+        <member-settings v-else />
       </div>
     </div>
   </a-modal>

@@ -12,6 +12,12 @@ from wechatpy import parse_message
 from wechatpy.exceptions import InvalidSignatureException
 from wechatpy.replies import TextReply
 from wechatpy.utils import check_signature
+import hashlib
+import time
+import re
+from werkzeug.exceptions import Forbidden, BadRequest
+from internal.lib.security_store import once, limit, acquire, release
+from internal.lib.workspace_context import workspace_scope
 
 from internal.core.agent.agents import FunctionCallAgent, ReACTAgent
 from internal.core.agent.entities.agent_entity import AgentConfig
@@ -45,14 +51,15 @@ class WechatService(BaseService):
         """微信公众号(订阅号/服务号)校验与消息推送, 运行逻辑参考`Agent对接微信公众号思路.drawio`"""
         # 1.根据传递的app_id获取应用信息，并校验应用是否已发布
         app = self.get(App, app_id)
-        msg = parse_message(request.data)
+        msg = None
+        if request.content_length and request.content_length > 512_000:
+            raise BadRequest("微信消息超过大小限制")
         if not app or app.status != AppStatus.PUBLISHED:
             # 2.根据不同的请求方法返回不同的数据，GET请求抛出错误、POST请求返回提示信息
             if request.method == "GET":
                 raise FailException("该应用未发布或不存在，无法使用，请核实后重试")
             else:
-                reply = TextReply(content="该应用未发布或不存在，无法使用，请核实后重试", message=msg)
-                return reply.render()
+                raise Forbidden("微信应用不可用")
 
         # 3.获取应用的Wechat发布配置信息，并根据GET/POST返回不同的数据
         wechat_config = app.wechat_config
@@ -60,10 +67,18 @@ class WechatService(BaseService):
             if request.method == "GET":
                 raise FailException("该应用未发布到微信公众号，无法使用，请核实后重试")
             else:
-                reply = TextReply(content="该应用未发布到微信公众号，无法使用，请核实后重试", message=msg)
-                return reply.render()
+                raise Forbidden("微信应用不可用")
 
         # 4.校验通过，根据不同的方法执行不同的操作，GET方法校验权限，POST方法推送数据
+        signature = request.args.get("signature", "")
+        timestamp = request.args.get("timestamp", "")
+        nonce = request.args.get("nonce", "")
+        try:
+            if not re.fullmatch(r"[0-9a-f]{40}", signature) or len(nonce) > 128 or not nonce or abs(time.time()-int(timestamp)) > 300:
+                raise ValueError("invalid signature envelope")
+            check_signature(wechat_config.wechat_token, signature, timestamp, nonce)
+        except (InvalidSignatureException, ValueError, TypeError):
+            raise Forbidden("微信回调签名无效或已过期")
         if request.method == "GET":
             # 5.从query中提取推送的签名、时间戳、nonce、echostr等数据
             signature = request.args.get("signature")
@@ -78,6 +93,20 @@ class WechatService(BaseService):
             except InvalidSignatureException:
                 raise FailException("微信公众号服务器配置接入失败")
         else:
+            body = request.get_data()
+            if len(body) > 512_000 or b"\x00" in body or b"<!doctype" in body.lower() or b"<!entity" in body.lower() or request.args.get("encrypt_type"):
+                raise BadRequest("不支持的微信消息格式")
+            try:
+                msg = parse_message(body)
+            except Exception as error:
+                raise BadRequest("微信消息格式无效") from error
+            if not getattr(msg, "source", None):
+                raise BadRequest("微信消息缺少发送方")
+            message_id = getattr(msg, "id", None) or hashlib.sha256(body).hexdigest()
+            if not once("wechat-message", f"{app.id}:{message_id}", 600):
+                return "success"
+            limit("wechat-user", f"{app.id}:{msg.source}", 10, 60)
+            limit("wechat-app", str(app.id), 1000, 86400)
             # 7.校验发送的消息类型，仅支持传递文本消息
             if msg.type != "text":
                 reply = TextReply(content="抱歉，该Agent目前暂时只支持文本消息。", message=msg)
@@ -85,7 +114,7 @@ class WechatService(BaseService):
 
             # 8.获取消息内容与发送方账号(FromUserName/openid)，并查询wechat_end_user
             content = msg.content
-            openid = msg.target
+            openid = msg.source
             wechat_end_user = self.db.session.query(WechatEndUser).filter(
                 WechatEndUser.openid == openid,
                 WechatEndUser.app_id == app.id,
@@ -133,7 +162,7 @@ class WechatService(BaseService):
                         elif message.status == MessageStatus.TIMEOUT:
                             push_content = "该Agent智能体处理任务超时，请重新发起提问。"
                         elif message.status == MessageStatus.ERROR:
-                            push_content = f"该Agent智能体处理任务出错，请重新发起提问，错误信息: {message.error}。"
+                            push_content = "该Agent智能体处理任务出错，请稍后重新发起提问。"
                         reply = TextReply(content=push_content, message=msg)
                         return reply.render()
 
@@ -158,8 +187,14 @@ class WechatService(BaseService):
             })
 
             # 21.创建子线程，在子线程中运行Agent并对话
+            lease = acquire("wechat:" + str(app.id), maximum=3)
+            def background(**kwargs):
+                try:
+                    self._thread_chat(**kwargs)
+                finally:
+                    release(lease)
             thread = Thread(
-                target=self._thread_chat,
+                target=background,
                 kwargs={
                     "flask_app": current_app._get_current_object(),
                     "app_id": app.id,
@@ -169,7 +204,11 @@ class WechatService(BaseService):
                     "query": content,
                 }
             )
-            thread.start()
+            try:
+                thread.start()
+            except Exception:
+                release(lease)
+                raise
 
             # 22.响应提示信息
             reply = TextReply(content="思考中，请回复“1”获取结果。", message=msg)
@@ -185,10 +224,10 @@ class WechatService(BaseService):
             query: str,
     ):
         """使用子线程创建会话信息，避免数据处理超过5s"""
-        with flask_app.app_context():
+        with flask_app.app_context(), workspace_scope(app_config["provider_owner_id"]):
             # 1.从语言模型中根据模型配置获取模型实例
             app = self.get(App, app_id)
-            llm = self.language_model_service.load_language_model(app_config.get("model_config", {}))
+            llm = self.language_model_service.load_language_model(app_config.get("model_config", {}), account_id=app.account_id)
 
             # 2.实例化TokenBufferMemory用于提取短期记忆
             conversation = self.get(Conversation, conversation_id)
@@ -202,7 +241,7 @@ class WechatService(BaseService):
             )
 
             # 3.将草稿配置中的tools转换成LangChain工具
-            tools = self.app_config_service.get_langchain_tools_by_tools_config(app_config["tools"])
+            tools = self.app_config_service.get_langchain_tools_by_tools_config(app_config["tools"], account_id=app.account_id)
 
             # 4.检测是否关联了知识库
             if app_config["datasets"]:
@@ -219,7 +258,7 @@ class WechatService(BaseService):
             # 6.检测是否关联工作流，如果关联了工作流则将工作流构建成工具添加到tools中
             if app_config["workflows"]:
                 workflow_tools = self.app_config_service.get_langchain_tools_by_workflow_ids(
-                    [workflow["id"] for workflow in app_config["workflows"]]
+                    [workflow["id"] for workflow in app_config["workflows"]], account_id=app.account_id
                 )
                 tools.extend(workflow_tools)
 

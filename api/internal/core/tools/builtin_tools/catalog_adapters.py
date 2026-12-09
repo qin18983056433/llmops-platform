@@ -78,8 +78,8 @@ def extract_regex(content: str, expression: str) -> str:
 
 def _get(url, params=None):
     # All callers use fixed public API origins; never fetch returned article URLs.
-    with requests.get(url, params=params, timeout=(5, 20), allow_redirects=False,
-                      headers={"User-Agent": "LLMOps-Catalog/1.0"}, stream=True) as response:
+    from internal.lib.safe_http import request as safe_request
+    with safe_request("GET", url, params=params, headers={"User-Agent": "LLMOps-Catalog/1.0"}) as response:
         response.raise_for_status()
         if response.status_code != 200:
             raise ValueError("上游 API 返回非成功响应或重定向")

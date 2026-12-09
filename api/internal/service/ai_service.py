@@ -2,6 +2,8 @@
 # -*- coding: utf-8 -*-
 import json
 from dataclasses import dataclass
+from internal.lib.workspace_context import resource_scope, workspace_scope, owner_id
+from internal.entity.conversation_entity import InvokeFrom
 from typing import Generator
 from uuid import UUID
 
@@ -12,7 +14,7 @@ from internal.lib.model_clients import utility_chat
 
 from internal.entity.ai_entity import OPTIMIZE_PROMPT_TEMPLATE
 from internal.exception import ForbiddenException
-from internal.model import Account, Message
+from internal.model import Account, Message, App
 from pkg.sqlalchemy import SQLAlchemy
 from .base_service import BaseService
 from .conversation_service import ConversationService
@@ -29,14 +31,16 @@ class AIService(BaseService):
         """根据传递的消息id+账号生成建议问题列表"""
         # 1.查询消息并校验权限信息
         message = self.get(Message, message_id)
-        if not message or message.created_by != account.id:
+        if not message or message.created_by != (resource_scope(account) if message.invoke_from == InvokeFrom.DEBUGGER else account.id):
             raise ForbiddenException("该条消息不存在或无权限")
 
         # 2.构建对话历史列表
         histories = f"Human: {message.query}\nAI: {message.answer}"
 
         # 3.调用服务生成建议问题
-        return self.conversation_service.generate_suggested_questions(histories)
+        app = self.get(App, message.app_id) if message.invoke_from in [InvokeFrom.WEB_APP, InvokeFrom.DEBUGGER] else None
+        with workspace_scope(app.account_id if app else owner_id(account)):
+            return self.conversation_service.generate_suggested_questions(histories)
 
     @classmethod
     def optimize_prompt(cls, prompt: str) -> Generator[str, None, None]:

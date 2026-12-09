@@ -2,20 +2,22 @@
 import base64
 import os
 
-import requests
+from internal.lib.safe_http import request as safe_request
 from openai import OpenAI
+from internal.lib.provider_settings import sdk_kwargs, openai_http_kwargs, model_default
 
 from internal.core.language_model.providers.openai.chat import Chat
 
 
 def utility_chat(max_tokens: int = 4096) -> Chat:
-    return Chat(model=os.getenv("UTILITY_MODEL", "gpt-6-luna"),
+    return Chat(model=model_default("utility_model", "UTILITY_MODEL", "gpt-6-luna"),
+                **sdk_kwargs("openai"),
                 reasoning_effort=os.getenv("UTILITY_REASONING_EFFORT", "low"),
                 max_tokens=max_tokens, timeout=float(os.getenv("MODEL_REQUEST_TIMEOUT", "60")), max_retries=1)
 
 
 def openai_client() -> OpenAI:
-    return OpenAI(api_key=os.getenv("OPENAI_API_KEY"), base_url=os.getenv("OPENAI_API_BASE"),
+    return OpenAI(**openai_http_kwargs(),
                   timeout=float(os.getenv("MODEL_REQUEST_TIMEOUT", "60")), max_retries=1)
 
 
@@ -33,7 +35,7 @@ def generate_image_bytes(prompt: str, size: str = "1024x1024", style: str = "nat
     if image.b64_json:
         return base64.b64decode(image.b64_json, validate=True)
     if image.url:
-        downloaded = requests.get(image.url, timeout=(10, 60))
+        downloaded = safe_request("GET", image.url, max_bytes=15_000_000)
         downloaded.raise_for_status()
         return downloaded.content
     raise ValueError("绘图接口未返回图片内容或下载地址")

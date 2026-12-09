@@ -80,7 +80,6 @@ onMounted(() => {
             :subtitle="`${app.model_config.provider} · ${app.model_config.model}`"
             :description="app.description"
             :icon="app.icon"
-            :created-at="app.created_at"
           >
             <template #actions>
               <a-dropdown position="br">
@@ -92,7 +91,6 @@ onMounted(() => {
                 </template>
               </a-dropdown>
             </template>
-            <template #footer>应用模板</template>
           </store-card>
         </a-col>
         <!-- 没数据的UI状态 -->

@@ -1,0 +1,20 @@
+{
+  "format": "llmops-workflow",
+  "version": "1.0",
+  "workflow": {
+    "name": "模板导入演示",
+    "tool_call_name": "greeting_demo",
+    "description": "无需模型 API 的演示：输入姓名，输出问候语。"
+  },
+  "graph": {
+    "nodes": [
+      {"id": "00000000-0000-4000-8000-000000000001", "node_type": "start", "title": "开始", "position": {"x": 0, "y": 100}, "inputs": [{"name": "name", "type": "string", "required": true, "value": {"type": "generated", "content": ""}}]},
+      {"id": "00000000-0000-4000-8000-000000000002", "node_type": "template_transform", "title": "问候语", "position": {"x": 320, "y": 100}, "template": "你好，{{ name }}！欢迎使用工作流模板。", "inputs": [{"name": "name", "type": "string", "value": {"type": "ref", "content": {"ref_node_id": "00000000-0000-4000-8000-000000000001", "ref_var_name": "name"}}}]},
+      {"id": "00000000-0000-4000-8000-000000000003", "node_type": "end", "title": "结束", "position": {"x": 640, "y": 100}, "outputs": [{"name": "answer", "type": "string", "value": {"type": "ref", "content": {"ref_node_id": "00000000-0000-4000-8000-000000000002", "ref_var_name": "output"}}}]}
+    ],
+    "edges": [
+      {"id": "00000000-0000-4000-8000-000000000011", "source": "00000000-0000-4000-8000-000000000001", "source_type": "start", "target": "00000000-0000-4000-8000-000000000002", "target_type": "template_transform"},
+      {"id": "00000000-0000-4000-8000-000000000012", "source": "00000000-0000-4000-8000-000000000002", "source_type": "template_transform", "target": "00000000-0000-4000-8000-000000000003", "target_type": "end"}
+    ]
+  }
+}

@@ -5,6 +5,7 @@ import os
 import logging
 import json
 from dataclasses import dataclass
+from internal.lib.workspace_context import resource_scope
 from datetime import datetime
 from typing import Any, Generator
 from uuid import UUID
@@ -129,7 +130,7 @@ class AppService(BaseService):
         with self.db.auto_commit():
             # 8.创建应用记录并刷新数据，从而可以拿到应用id
             app = App(
-                account_id=account.id,
+                account_id=resource_scope(account),
                 name=name,
                 icon=icon,
                 description=description,
@@ -159,7 +160,7 @@ class AppService(BaseService):
         with self.db.auto_commit():
             # 2.创建应用记录，并刷新数据，从而可以拿到应用id
             app = App(
-                account_id=account.id,
+                account_id=resource_scope(account),
                 name=req.name.data,
                 icon=req.icon.data,
                 description=req.description.data,
@@ -194,7 +195,7 @@ class AppService(BaseService):
             raise NotFoundException("该应用不存在，请核实后重试")
 
         # 3.判断当前账号是否有权限访问该应用
-        if app.account_id != account.id:
+        if app.account_id != resource_scope(account):
             raise ForbiddenException("当前账号无权限访问该应用，请核实后尝试")
 
         return app
@@ -260,7 +261,7 @@ class AppService(BaseService):
         paginator = Paginator(db=self.db, req=req)
 
         # 2.构建筛选条件
-        filters = [App.account_id == account.id]
+        filters = [App.account_id == resource_scope(account)]
         if req.search_word.data:
             filters.append(App.name.ilike(f"%{req.search_word.data}%"))
 
@@ -503,7 +504,7 @@ class AppService(BaseService):
             app_id=app_id,
             conversation_id=debug_conversation.id,
             invoke_from=InvokeFrom.DEBUGGER,
-            created_by=account.id,
+            created_by=resource_scope(account),
             query=req.query.data,
             image_urls=req.image_urls.data,
             status=MessageStatus.NORMAL,
@@ -523,7 +524,7 @@ class AppService(BaseService):
         )
 
         # 7.将草稿配置中的tools转换成LangChain工具
-        tools = self.app_config_service.get_langchain_tools_by_tools_config(draft_app_config["tools"])
+        tools = self.app_config_service.get_langchain_tools_by_tools_config(draft_app_config["tools"], account_id=app.account_id)
 
         # 8.检测是否关联了知识库
         if draft_app_config["datasets"]:
@@ -531,7 +532,7 @@ class AppService(BaseService):
             dataset_retrieval = self.retrieval_service.create_langchain_tool_from_search(
                 flask_app=current_app._get_current_object(),
                 dataset_ids=[dataset["id"] for dataset in draft_app_config["datasets"]],
-                account_id=account.id,
+                account_id=resource_scope(account),
                 retrival_source=RetrievalSource.APP,
                 **draft_app_config["retrieval_config"],
             )
@@ -540,7 +541,7 @@ class AppService(BaseService):
         # 10.检测是否关联工作流，如果关联了工作流则将工作流构建成工具添加到tools中
         if draft_app_config["workflows"]:
             workflow_tools = self.app_config_service.get_langchain_tools_by_workflow_ids(
-                [workflow["id"] for workflow in draft_app_config["workflows"]]
+                [workflow["id"] for workflow in draft_app_config["workflows"]], account_id=app.account_id
             )
             tools.extend(workflow_tools)
 
@@ -549,7 +550,7 @@ class AppService(BaseService):
         agent = agent_class(
             llm=llm,
             agent_config=AgentConfig(
-                user_id=account.id,
+                user_id=resource_scope(account),
                 invoke_from=InvokeFrom.DEBUGGER,
                 preset_prompt=draft_app_config["preset_prompt"],
                 enable_long_term_memory=draft_app_config["long_term_memory"]["enable"],
@@ -610,7 +611,7 @@ class AppService(BaseService):
 
         # 22.将消息以及推理过程添加到数据库
         self.conversation_service.save_agent_thoughts(
-            account_id=account.id,
+            account_id=resource_scope(account),
             app_id=app.id,
             app_config=draft_app_config,
             conversation_id=debug_conversation.id,
@@ -624,7 +625,7 @@ class AppService(BaseService):
         self.get_app(app_id, account)
 
         # 2.调用智能体队列管理器停止特定任务
-        AgentQueueManager.set_stop_flag(task_id, InvokeFrom.DEBUGGER, account.id)
+        AgentQueueManager.set_stop_flag(task_id, InvokeFrom.DEBUGGER, resource_scope(account))
 
     def get_debug_conversation_messages_with_page(
             self,
@@ -824,7 +825,7 @@ class AppService(BaseService):
                     api_tool = self.db.session.query(ApiTool).filter(
                         ApiTool.provider_id == tool["provider_id"],
                         ApiTool.name == tool["tool_id"],
-                        ApiTool.account_id == account.id,
+                        ApiTool.account_id == resource_scope(account),
                     ).one_or_none()
                     if not api_tool:
                         continue
@@ -861,7 +862,7 @@ class AppService(BaseService):
             # 7.5 校验关联工作流的权限，剔除不属于当前账号，亦或者未发布的工作流
             workflow_records = self.db.session.query(Workflow).filter(
                 Workflow.id.in_(workflows),
-                Workflow.account_id == account.id,
+                Workflow.account_id == resource_scope(account),
                 Workflow.status == WorkflowStatus.PUBLISHED,
             ).all()
             workflow_sets = set([str(workflow_record.id) for workflow_record in workflow_records])
@@ -889,7 +890,7 @@ class AppService(BaseService):
             # 8.5 校验绑定的知识库权限，剔除不属于当前账号的知识库
             dataset_records = self.db.session.query(Dataset).filter(
                 Dataset.id.in_(datasets),
-                Dataset.account_id == account.id,
+                Dataset.account_id == resource_scope(account),
             ).all()
             dataset_sets = set([str(dataset_record.id) for dataset_record in dataset_records])
             draft_app_config["datasets"] = [dataset_id for dataset_id in datasets if dataset_id in dataset_sets]

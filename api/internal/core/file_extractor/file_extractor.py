@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Union
 
-import requests
+from internal.lib.safe_http import request as safe_request
 from injector import inject
 from langchain_community.document_loaders import (
     UnstructuredExcelLoader,
@@ -58,7 +58,7 @@ class FileExtractor:
     def load_from_url(cls, url: str, return_text: bool = False) -> Union[list[LCDocument], str]:
         """从传入的URL中去加载数据，返回LangChain文档列表或者字符串"""
         # 1.下载远程URL的文件到本地
-        response = requests.get(url, timeout=(10, 60))
+        response = safe_request("GET", url, max_bytes=15 * 1024 * 1024)
         response.raise_for_status()
 
         # 2.将文件下载到本地的临时文件夹

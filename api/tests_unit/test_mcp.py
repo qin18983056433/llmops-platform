@@ -225,7 +225,7 @@ class McpTests(unittest.TestCase):
         with self.assertRaises(NotFoundException):
             service.owned(provider.id, uuid4())
         with patch.object(ApiTool, "provider", property(lambda _: provider)):
-            tool = service.build_tool(db.rows[1].id)
+            tool = service.build_tool(db.rows[1].id, account_id=owner)
             service.toggle(provider.id, owner, False)
             with self.assertRaises(FailException):
                 tool.invoke({"query": "test"})
@@ -238,7 +238,7 @@ class McpTests(unittest.TestCase):
         service.save({"name": "demo", "url": self.url + "/mcp"}, owner)
         provider = db.rows[0]
         with patch.object(ApiTool, "provider", property(lambda _: provider)):
-            tool = service.build_tool(db.rows[1].id)
+            tool = service.build_tool(db.rows[1].id, account_id=owner)
             converted = convert_to_openai_tool(tool)
             self.assertEqual(converted["function"]["parameters"]["properties"]["options"]["type"], "object")
             for value in [{"limit": 2}, '{"limit":2}']:
@@ -268,7 +268,7 @@ class McpTests(unittest.TestCase):
         provider = db.rows[0]
         app = Flask("mcp-thread-test")
         with app.app_context(), patch.object(ApiTool, "provider", property(lambda _: provider)):
-            tool = service.build_tool(db.rows[1].id)
+            tool = service.build_tool(db.rows[1].id, account_id=owner)
         original = service.owned
 
         def owned(*args):

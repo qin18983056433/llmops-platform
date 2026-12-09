@@ -1,6 +1,7 @@
 import { ref } from 'vue'
 import { getCurrentUser, updateAvatar, updateName, updatePassword } from '@/services/account'
 import { Message } from '@arco-design/web-vue'
+import { useCredentialStore } from '@/stores/credential'
 
 export const useGetCurrentUser = () => {
   // 1.定义hooks所需数据
@@ -66,6 +67,8 @@ export const useUpdatePassword = () => {
       loading.value = true
       const resp = await updatePassword(password)
       Message.success(resp.message)
+      useCredentialStore().clear()
+      window.location.assign('/auth/login')
     } finally {
       loading.value = false
     }

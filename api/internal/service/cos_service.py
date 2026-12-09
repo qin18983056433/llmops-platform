@@ -4,6 +4,7 @@ import hashlib
 import os
 import uuid
 from dataclasses import dataclass
+from internal.lib.workspace_context import resource_scope
 from datetime import datetime
 
 from injector import inject
@@ -52,7 +53,7 @@ class CosService:
 
         # 6.创建upload_file记录
         return self.upload_file_service.create_upload_file(
-            account_id=account.id,
+            account_id=resource_scope(account),
             name=filename,
             key=upload_filename,
             size=len(file_content),

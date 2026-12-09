@@ -16,4 +16,6 @@ def auto_create_app(
     from internal.service import AppService
 
     app_service = injector.get(AppService)
-    app_service.auto_create_app(name, description, account_id)
+    from internal.lib.workspace_context import workspace_scope
+    with workspace_scope(account_id):
+        app_service.auto_create_app(name, description, account_id)

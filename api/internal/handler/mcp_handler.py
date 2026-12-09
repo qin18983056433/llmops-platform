@@ -5,6 +5,7 @@ from flask import request
 from flask_login import current_user, login_required
 from injector import inject
 
+from internal.lib.workspace_context import resource_scope
 from internal.exception import FailException, CustomException
 from internal.lib.mcp_client import McpError
 from internal.service.mcp_service import McpService
@@ -38,32 +39,32 @@ class McpHandler:
 
     @login_required
     def list(self):
-        return guarded(lambda: self.mcp_service.list_servers(current_user.id))
+        return guarded(lambda: self.mcp_service.list_servers(resource_scope(current_user)))
 
     @login_required
     def create(self):
         data = body()
-        return guarded(lambda: self.mcp_service.save(data, current_user.id))
+        return guarded(lambda: self.mcp_service.save(data, resource_scope(current_user)))
 
     @login_required
     def test(self):
         data = body()
-        return guarded(lambda: self.mcp_service.test(data, current_user.id))
+        return guarded(lambda: self.mcp_service.test(data, resource_scope(current_user)))
 
     @login_required
     def update(self, provider_id: UUID):
         data = body()
-        return guarded(lambda: self.mcp_service.save(data, current_user.id, provider_id))
+        return guarded(lambda: self.mcp_service.save(data, resource_scope(current_user), provider_id))
 
     @login_required
     def sync(self, provider_id: UUID):
-        return guarded(lambda: self.mcp_service.sync(provider_id, current_user.id))
+        return guarded(lambda: self.mcp_service.sync(provider_id, resource_scope(current_user)))
 
     @login_required
     def toggle(self, provider_id: UUID):
         data = body()
-        return guarded(lambda: self.mcp_service.toggle(provider_id, current_user.id, data.get("enabled")))
+        return guarded(lambda: self.mcp_service.toggle(provider_id, resource_scope(current_user), data.get("enabled")))
 
     @login_required
     def delete(self, provider_id: UUID):
-        return guarded(lambda: self.mcp_service.delete(provider_id, current_user.id))
+        return guarded(lambda: self.mcp_service.delete(provider_id, resource_scope(current_user)))

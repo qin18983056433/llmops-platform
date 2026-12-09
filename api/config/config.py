@@ -25,6 +25,7 @@ class Config:
         # SQLAlchemy数据库配置
         self.SQLALCHEMY_DATABASE_URI = _get_env("SQLALCHEMY_DATABASE_URI")
         self.SQLALCHEMY_ENGINE_OPTIONS = {
+            "hide_parameters": True,
             "pool_size": int(_get_env("SQLALCHEMY_POOL_SIZE")),
             "pool_recycle": int(_get_env("SQLALCHEMY_POOL_RECYCLE")),
         }

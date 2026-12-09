@@ -26,6 +26,20 @@ class WorkflowHandler:
     workflow_service: WorkflowService
 
     @login_required
+    def export_template(self, workflow_id):
+        return success_json(self.workflow_service.export_template(workflow_id, current_user))
+
+    @login_required
+    def import_template(self):
+        from internal.exception import ValidateErrorException
+        if request.content_length and request.content_length > 1_200_000:
+            raise ValidateErrorException("请求内容超过大小限制")
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or type(data.get("preview", False)) is not bool:
+            raise ValidateErrorException("请提交有效 JSON 请求")
+        return success_json(self.workflow_service.import_template(data, current_user, preview=data.get("preview", False)))
+
+    @login_required
     def create_workflow(self):
         """新增工作流"""
         # 1.提取请求并校验

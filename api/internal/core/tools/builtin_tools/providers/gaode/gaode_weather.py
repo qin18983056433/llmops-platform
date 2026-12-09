@@ -4,7 +4,7 @@ import json
 import os
 from typing import Any, Type
 
-import requests
+from internal.lib.safe_http import request as safe_request
 from langchain_core.pydantic_v1 import BaseModel, Field
 from langchain_core.tools import BaseTool
 
@@ -32,12 +32,11 @@ class GaodeWeatherTool(BaseTool):
             # 2.从参数中获取city城市名字
             city = kwargs.get("city", "")
             api_domain = "https://restapi.amap.com/v3"
-            session = requests.session()
 
             # 3.发起行政区域编码查询，根据city获取ad_code
-            city_response = session.request(
+            city_response = safe_request(
                 method="GET",
-                url=f"{api_domain}/config/district?key={gaode_api_key}&keywords={city}&subdistrict=0",
+                url=f"{api_domain}/config/district", params={"key":gaode_api_key,"keywords":city,"subdistrict":0},
                 headers={"Content-Type": "application/json; charset=utf-8"},
             )
             city_response.raise_for_status()
@@ -46,9 +45,9 @@ class GaodeWeatherTool(BaseTool):
                 ad_code = city_data["districts"][0]["adcode"]
 
                 # 4.根据得到的ad_code调用天气预报API接口，获取天气信息
-                weather_response = session.request(
+                weather_response = safe_request(
                     method="GET",
-                    url=f"{api_domain}/weather/weatherInfo?key={gaode_api_key}&city={ad_code}&extensions=all",
+                    url=f"{api_domain}/weather/weatherInfo", params={"key":gaode_api_key,"city":ad_code,"extensions":"all"},
                     headers={"Content-Type": "application/json; charset=utf-8"},
                 )
                 weather_response.raise_for_status()

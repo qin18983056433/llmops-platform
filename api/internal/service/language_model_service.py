@@ -15,6 +15,7 @@ from internal.exception import NotFoundException, FailException
 from internal.lib.helper import convert_model_to_dict
 from pkg.sqlalchemy import SQLAlchemy
 from .base_service import BaseService
+from internal.lib.provider_settings import sdk_kwargs
 
 
 @inject
@@ -100,7 +101,7 @@ class LanguageModelService(BaseService):
             byte_data = f.read()
             return byte_data, mimetype
 
-    def load_language_model(self, model_config: dict[str, Any]) -> BaseLanguageModel:
+    def load_language_model(self, model_config: dict[str, Any], account_id=None) -> BaseLanguageModel:
         """根据传递的模型配置加载大语言模型，并返回其实例"""
         try:
             # 1.从model_config中提取出provider、model、parameters
@@ -114,8 +115,12 @@ class LanguageModelService(BaseService):
             model_class = provider.get_model_class(model_entity.model_type)
 
             # 3.实例化模型后并返回
+            credentials = sdk_kwargs(provider_name, account_id)
+            if model_entity.model_type.value == "completion":
+                credentials.pop("api_mode", None)
             return model_class(
                 **model_entity.attributes,
+                **credentials,
                 **parameters,
                 features=model_entity.features,
                 metadata=model_entity.metadata,
@@ -136,6 +141,7 @@ class LanguageModelService(BaseService):
 
         # 2.实例化模型并返回
         return model_class(
+            **sdk_kwargs("openai"),
             **model_entity.attributes,
             **{parameter.name: parameter.default for parameter in model_entity.parameters},
             features=model_entity.features,

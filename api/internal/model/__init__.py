@@ -22,3 +22,5 @@ __all__ = [
     "Workflow", "WorkflowResult",
     "WechatConfig", "WechatEndUser", "WechatMessage",
 ]
+
+from .workspace import WorkspaceMember, ModelProviderConfig, WorkspaceConversation

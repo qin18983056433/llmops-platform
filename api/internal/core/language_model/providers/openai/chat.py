@@ -2,6 +2,9 @@
 # -*- coding: utf-8 -*-
 import asyncio
 import json
+import logging
+
+import httpx
 from typing import Any, Iterator, Optional
 
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, ToolMessage
@@ -16,12 +19,15 @@ from internal.core.language_model.entities.model_entity import BaseLanguageModel
 class Chat(ChatOpenAI, BaseLanguageModel):
     """保留旧模型的 Chat Completions，并为新模型适配 Responses。"""
 
+    api_mode: str = "auto"
     use_responses_api: bool = False
     reasoning_effort: Optional[str] = None
     tiktoken_model_name: str = "gpt-4o"
 
     @property
     def _uses_responses(self) -> bool:
+        if self.api_mode != "auto":
+            return self.api_mode == "responses"
         return self.use_responses_api or (
             self.model_name.startswith(("gpt-6", "gpt-5"))
             and "chat-latest" not in self.model_name
@@ -84,7 +90,7 @@ class Chat(ChatOpenAI, BaseLanguageModel):
     def _check_response(response: dict) -> None:
         if not isinstance(response, dict):
             raise ValueError("模型服务未返回 JSON，请检查 API 基础地址（通常以 /v1 结尾）")
-        if response.get("error") or response.get("status") in {"failed", "incomplete"}:
+        if response.get("error") or response.get("status") in {"failed", "incomplete", "cancelled"}:
             raise ValueError(f"Responses API 返回失败: {response.get('error') or response.get('incomplete_details')}")
 
     @staticmethod
@@ -137,6 +143,53 @@ class Chat(ChatOpenAI, BaseLanguageModel):
                 converted["reasoning_content"] = reasoning
         return payload
 
+    @staticmethod
+    def _responses_events(response):
+        """Parse complete SSE events and flush a final unterminated event at EOF.
+
+        Some compatible gateways omit the final blank line. The pinned SDK drops
+        that event; httpx's public line iterator still preserves its UTF-8 data.
+        A [DONE] marker alone is never treated as response completion.
+        """
+        data, name = [], None
+
+        def decode():
+            raw = "\n".join(data)
+            if raw.strip() == "[DONE]":
+                return "stream.done", {}
+            event = json.loads(raw)
+            if not isinstance(event, dict):
+                raise ValueError("Responses 流返回了无效事件对象")
+            return event.get("type") or name, event
+
+        for line in response.iter_lines():
+            if not line:
+                if data:
+                    yield decode()
+                data, name = [], None
+            elif line.startswith("data:"):
+                data.append(line[5:].removeprefix(" "))
+            elif line.startswith("event:"):
+                name = line[6:].strip()
+        if data:
+            yield decode()
+
+    @staticmethod
+    def _completed_response_chunk(response, recovered=False):
+        Chat._check_response(response)
+        if response.get("status") != "completed":
+            raise ValueError("Responses 返回的响应尚未完成")
+        message = Chat._response_message(response)
+        if not message.content and not message.tool_calls:
+            raise ValueError("Responses 响应已结束，但没有返回文本或工具调用")
+        return ChatGenerationChunk(message=AIMessageChunk(
+            content=message.content, additional_kwargs=message.additional_kwargs,
+            tool_call_chunks=[{"id": call["id"], "name": call["name"],
+                               "args": json.dumps(call["args"]), "index": i}
+                              for i, call in enumerate(message.tool_calls)],
+            response_metadata={"usage": response.get("usage", {}), "stream_recovered": recovered},
+        ))
+
     def _stream(self, messages, stop=None, run_manager=None, **kwargs) -> Iterator[ChatGenerationChunk]:
         if self.metadata and self.metadata.get("streaming") is False:
             result = self._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
@@ -169,49 +222,90 @@ class Chat(ChatOpenAI, BaseLanguageModel):
             raise ValueError("Responses 模型不支持 stop 参数")
         payload = {**self._responses_payload(messages, **kwargs), "stream": True}
         completed = False
+        emitted = False
+        event_count, last_event, request_id = 0, None, None
         tool_indices, tool_args = {}, {}
-        with self.root_client.post("/responses", body=payload, cast_to=dict[str, Any],
-                                   stream=True, stream_cls=Stream[dict[str, Any]]) as stream:
-            for envelope in stream:
-                # openai 1.x wraps named SSE events in {event, data}.
-                event = envelope.get("data", envelope)
-                kind = event.get("type", envelope.get("event"))
-                message = None
-                if kind in {"response.output_text.delta", "response.refusal.delta"}:
-                    message = AIMessageChunk(content=event.get("delta", ""))
-                elif kind == "response.output_item.added" and event["item"]["type"] == "function_call":
-                    item, index = event["item"], event["output_index"]
-                    tool_indices[index] = len(tool_indices)
-                    tool_args[index] = False
-                    message = AIMessageChunk(content="", tool_call_chunks=[{
-                        "name": item["name"], "id": item["call_id"], "args": "", "index": tool_indices[index],
-                    }])
-                elif kind == "response.function_call_arguments.delta":
-                    index = event["output_index"]
-                    tool_args[index] = True
-                    message = AIMessageChunk(content="", tool_call_chunks=[{
-                        "name": None, "id": None, "args": event["delta"], "index": tool_indices[index],
-                    }])
-                elif kind == "response.function_call_arguments.done" and not tool_args.get(event["output_index"]):
-                    index = event["output_index"]
-                    message = AIMessageChunk(content="", tool_call_chunks=[{
-                        "name": None, "id": None, "args": event["arguments"], "index": tool_indices[index],
-                    }])
-                elif kind == "response.completed":
-                    response = event["response"]
-                    self._check_response(response)
-                    completed = True
-                    message = AIMessageChunk(content="", additional_kwargs={"responses_output": response.get("output", [])},
-                                             response_metadata={"usage": response.get("usage", {})})
-                elif kind in {"error", "response.failed", "response.incomplete"}:
-                    raise ValueError(f"Responses 流式调用失败: {event.get('message') or event.get('response', {}).get('error') or kind}")
-                if message is not None:
-                    chunk = ChatGenerationChunk(message=message)
+        try:
+            with self.root_client.post("/responses", body=payload, cast_to=dict[str, Any],
+                                       stream=True, stream_cls=Stream[dict[str, Any]]) as stream:
+                response = stream.response
+                request_id = response.headers.get("x-request-id") or response.headers.get("x-rixapi-request-id")
+                if "application/json" in response.headers.get("content-type", "").lower():
+                    # A compatible service may ignore stream=True and return a complete response.
+                    response.read()
+                    chunk = self._completed_response_chunk(response.json())
                     if run_manager:
                         run_manager.on_llm_new_token(chunk.text, chunk=chunk)
                     yield chunk
+                    return
+                if "text/event-stream" not in response.headers.get("content-type", "").lower():
+                    raise ValueError("模型服务未返回 Responses 事件流，请检查 API 基础地址和接口支持情况")
+                for kind, event in self._responses_events(response):
+                    event_count += 1
+                    last_event = kind
+                    message = None
+                    if kind == "stream.done":
+                        break
+                    if kind in {"response.output_text.delta", "response.refusal.delta"}:
+                        message = AIMessageChunk(content=event.get("delta", ""))
+                    elif kind == "response.output_item.added" and event["item"]["type"] == "function_call":
+                        item, index = event["item"], event["output_index"]
+                        tool_indices[index] = len(tool_indices)
+                        tool_args[index] = False
+                        message = AIMessageChunk(content="", tool_call_chunks=[{
+                            "name": item["name"], "id": item["call_id"], "args": "", "index": tool_indices[index],
+                        }])
+                    elif kind == "response.function_call_arguments.delta":
+                        index = event["output_index"]
+                        tool_args[index] = True
+                        message = AIMessageChunk(content="", tool_call_chunks=[{
+                            "name": None, "id": None, "args": event["delta"], "index": tool_indices[index],
+                        }])
+                    elif kind == "response.function_call_arguments.done" and not tool_args.get(event["output_index"]):
+                        index = event["output_index"]
+                        message = AIMessageChunk(content="", tool_call_chunks=[{
+                            "name": None, "id": None, "args": event["arguments"], "index": tool_indices[index],
+                        }])
+                    elif kind == "response.completed":
+                        response = event["response"]
+                        self._check_response(response)
+                        completed = True
+                        if response.get("status") != "completed":
+                            raise ValueError("Responses 完成事件的状态不正确")
+                        message = (self._completed_response_chunk(response).message if not emitted else
+                                   AIMessageChunk(content="", additional_kwargs={"responses_output": response.get("output", [])},
+                                                  response_metadata={"usage": response.get("usage", {})}))
+                    elif kind in {"error", "response.failed", "response.incomplete"} or event.get("error"):
+                        raise ValueError(f"Responses 流式调用失败: {event.get('message') or event.get('error') or event.get('response', {}).get('error') or kind}")
+                    if message is not None:
+                        chunk = ChatGenerationChunk(message=message)
+                        if run_manager:
+                            run_manager.on_llm_new_token(chunk.text, chunk=chunk)
+                        emitted = emitted or bool(message.content or message.tool_call_chunks)
+                        yield chunk
+                    if completed:
+                        break
+        except httpx.TransportError:
+            logging.warning("Responses 传输连接中断: model=%s emitted=%s", self.model_name, emitted)
         if not completed:
-            raise ValueError("Responses 流意外中断，未收到 response.completed")
+            logging.warning("Responses 流缺少完成事件: model=%s events=%s last_event=%s emitted=%s request_id=%s",
+                            self.model_name, event_count, last_event, emitted, request_id)
+            if not emitted:
+                # Nothing reached the consumer, so a single replacement generation cannot
+                # duplicate visible content or execute a partially generated tool call.
+                logging.info("Responses 流未产生输出，尝试一次相同模型的非流式恢复")
+                try:
+                    response = self.root_client.with_options(max_retries=0).post(
+                        "/responses", body={**payload, "stream": False}, cast_to=dict[str, Any],
+                    )
+                    chunk = self._completed_response_chunk(response, recovered=True)
+                except Exception as error:
+                    raise ValueError("模型服务的流式响应意外中断，且单次恢复失败；请稍后重试或检查模型服务状态") from error
+                if run_manager:
+                    run_manager.on_llm_new_token(chunk.text, chunk=chunk)
+                yield chunk
+                return
+            raise ValueError("Responses 流意外中断，未收到 response.completed；已产生部分内容或工具参数，未自动重试，请重新发送")
 
     async def _agenerate(self, messages, stop=None, run_manager=None, **kwargs):
         return await asyncio.to_thread(self._generate, messages, stop=stop, **kwargs)

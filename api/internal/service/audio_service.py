@@ -5,6 +5,7 @@ import json
 import logging
 import os
 from dataclasses import dataclass
+from internal.lib.workspace_context import resource_scope, workspace_scope, owner_id
 from io import BytesIO
 from typing import Generator, Union
 from uuid import UUID
@@ -51,12 +52,12 @@ class AudioService(BaseService):
         """将消息转换成流式时间输出语音"""
         # 1.根据传递的消息id获取消息并校验权限
         message = self.get(Message, message_id)
-        if not message or message.is_deleted or message.answer.strip() == "" or message.created_by != account.id:
+        if not message or message.is_deleted or message.answer.strip() == "" or message.created_by != (resource_scope(account) if message.invoke_from == InvokeFrom.DEBUGGER else account.id):
             raise NotFoundException("该消息不存在，请核实后重试")
 
         # 2.校验消息归属的会话状态是否正常
         conversation = message.conversation
-        if conversation is None or conversation.is_deleted or conversation.created_by != account.id:
+        if conversation is None or conversation.is_deleted or conversation.created_by != (resource_scope(account) if message.invoke_from == InvokeFrom.DEBUGGER else account.id):
             raise NotFoundException("该消息会话不存在，请核实后重试")
 
         # 3.定义文本转语音启动配置、音色，默认为开启+echo音色
@@ -68,7 +69,7 @@ class AudioService(BaseService):
             app = self.get(App, conversation.app_id)
             if not app:
                 raise NotFoundException("该消息会话归属应用不存在或校验失败，请核实后重试")
-            if message.invoke_from == InvokeFrom.DEBUGGER and app.account_id != account.id:
+            if message.invoke_from == InvokeFrom.DEBUGGER and app.account_id != resource_scope(account):
                 raise NotFoundException("该消息会话归属的应用不存在或校验失败，请核实后重试")
             if message.invoke_from == InvokeFrom.WEB_APP and app.status != AppStatus.PUBLISHED:
                 raise NotFoundException("该消息会话归属的应用未发布，请核实后重试")
@@ -88,7 +89,9 @@ class AudioService(BaseService):
         if enable is False:
             raise FailException("该应用未开启文字转语音功能，请核实后重试")
 
-        def tts() -> Generator:
+        provider_owner = app.account_id if message.invoke_from in [InvokeFrom.WEB_APP, InvokeFrom.DEBUGGER] else owner_id(account)
+
+        def _tts() -> Generator:
             common = {"conversation_id": str(conversation.id), "message_id": str(message.id), "audio": ""}
             try:
                 if os.getenv("SPEECH_API_MODE", "realtime") == "speech":
@@ -109,6 +112,10 @@ class AudioService(BaseService):
                 logging.exception("文字转语音失败")
                 data = {**common, "message": "语音生成失败，请检查模型权限和 Realtime WebSocket 接口配置"}
                 yield f"event: error\ndata: {json.dumps(data)}\n\n"
+
+        def tts():
+            with workspace_scope(provider_owner):
+                yield from _tts()
 
         return tts()
 

@@ -104,7 +104,7 @@ class OAuthService(BaseService):
                 account_id=account.id,
                 provider=provider_name,
                 openid=oauth_user_info.id,
-                encrypted_token=oauth_access_token,
+                encrypted_token="",
             )
         else:
             # 8.查找账号信息
@@ -118,7 +118,7 @@ class OAuthService(BaseService):
         )
         self.update(
             account_oauth,
-            encrypted_token=oauth_access_token,
+            encrypted_token="",
         )
 
         # 10.生成授权凭证信息
@@ -129,6 +129,7 @@ class OAuthService(BaseService):
             "exp": expire_at,
         }
         access_token = self.jwt_service.generate_token(payload)
+        expire_at = payload["exp"]
 
         return {
             "expire_at": expire_at,

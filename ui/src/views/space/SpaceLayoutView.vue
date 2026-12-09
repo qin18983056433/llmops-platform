@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useWorkspaceStore } from '@/stores/workspace'
 
 const route = useRoute()
 const router = useRouter()
+const workspace = useWorkspaceStore()
 const createType = ref<string>('')
 const searchWord = ref(route.query?.search_word || '')
 
@@ -37,11 +39,13 @@ watch(
           <a-avatar :size="32" class="bg-blue-700">
             <icon-user :size="18" />
           </a-avatar>
-          <div class="text-lg font-medium text-gray-900">个人空间</div>
+          <div class="text-lg font-medium text-gray-900">
+            {{ workspace.current?.name || '工作区' }}
+          </div>
         </div>
         <!-- 创建按钮 -->
         <a-button
-          v-if="route.path.startsWith('/space/apps')"
+          v-if="route.path.startsWith('/space/apps') && workspace.current?.role !== 'viewer'"
           type="primary"
           class="rounded-lg"
           @click="createType = 'app'"
@@ -49,7 +53,7 @@ watch(
           创建 AI 应用
         </a-button>
         <a-button
-          v-if="route.path.startsWith('/space/tools')"
+          v-if="route.path.startsWith('/space/tools') && workspace.canManage"
           type="primary"
           class="rounded-lg"
           @click="createType = 'tool'"
@@ -57,7 +61,7 @@ watch(
           创建自定义插件
         </a-button>
         <a-button
-          v-if="route.path.startsWith('/space/workflows')"
+          v-if="route.path.startsWith('/space/workflows') && workspace.current?.role !== 'viewer'"
           type="primary"
           class="rounded-lg"
           @click="createType = 'workflow'"
@@ -65,7 +69,7 @@ watch(
           创建工作流
         </a-button>
         <a-button
-          v-if="route.path.startsWith('/space/datasets')"
+          v-if="route.path.startsWith('/space/datasets') && workspace.current?.role !== 'viewer'"
           type="primary"
           class="rounded-lg"
           @click="createType = 'dataset'"

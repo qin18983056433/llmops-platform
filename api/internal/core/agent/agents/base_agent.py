@@ -3,6 +3,9 @@
 import uuid
 from abc import abstractmethod
 from threading import Thread
+from contextvars import copy_context
+from contextlib import nullcontext
+from flask import current_app, has_app_context
 from typing import Optional, Any, Iterator
 
 from langchain_core.load import Serializable
@@ -123,15 +126,24 @@ class BaseAgent(Serializable, Runnable):
         input["iteration_count"] = input.get("iteration_count", 0)
 
         # 3.创建子线程并执行
+        flask_app = current_app._get_current_object() if has_app_context() else None
+        context = copy_context()
+        from internal.lib.request_security import background_job
+        release_budget = background_job()
+
         def run():
             try:
-                self._agent.invoke(input, config=config, **kwargs)
+                with flask_app.app_context() if flask_app else nullcontext():
+                    self._agent.invoke(input, config=config, **kwargs)
             except Exception as error:
                 self._agent_queue_manager.publish_error(input["task_id"], str(error))
             finally:
-                self._agent_queue_manager.stop_listen(input["task_id"])
+                try:
+                    self._agent_queue_manager.stop_listen(input["task_id"])
+                finally:
+                    release_budget()
 
-        thread = Thread(target=run, daemon=True)
+        thread = Thread(target=lambda: context.run(run), daemon=True)
         thread.start()
 
         # 4.调用队列管理器监听数据并返回迭代器

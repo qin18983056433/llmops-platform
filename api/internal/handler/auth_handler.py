@@ -4,6 +4,8 @@ from dataclasses import dataclass
 
 from flask_login import logout_user, login_required
 from injector import inject
+from flask import request
+from internal.service.jwt_service import JwtService
 
 from internal.schema.auth_schema import PasswordLoginReq, PasswordLoginResp
 from internal.service import AccountService
@@ -33,6 +35,7 @@ class AuthHandler:
 
     @login_required
     def logout(self):
-        """退出登录，用于提示前端清除授权凭证"""
+        """撤销当前 JWT 会话并退出登录"""
+        JwtService.revoke(request.headers.get("Authorization", "").split(" ", 1)[-1])
         logout_user()
         return success_message("退出登陆成功")

@@ -96,8 +96,122 @@ class ResponsesAdapterTests(unittest.TestCase):
     def test_stream_failure_is_not_silently_successful(self):
         model = self.model(lambda request: httpx.Response(200, text='data: {"type":"response.output_text.delta","delta":"partial"}\n\n',
                                                          headers={"Content-Type": "text/event-stream"}))
-        with self.assertRaisesRegex(ValueError, "response.completed"):
+        with self.assertLogs(level="WARNING"), self.assertRaisesRegex(ValueError, "response.completed"):
             list(model.stream("hello"))
+
+    def test_final_completed_event_without_blank_line_is_preserved(self):
+        events = [
+            {"type": "response.output_text.delta", "delta": "你好"},
+            {"type": "response.completed", "response": {"status": "completed", "output": response_output("你好")}},
+        ]
+        body = "\n\n".join("data: " + json.dumps(e, ensure_ascii=False) for e in events)
+        model = self.model(lambda request: httpx.Response(200, text=body, headers={"Content-Type": "text/event-stream"}))
+        self.assertEqual("".join(chunk.content for chunk in model.stream("hello")), "你好")
+
+    def test_empty_stream_recovers_once_with_same_model_and_parameters(self):
+        requests = []
+        def handler(request):
+            payload = json.loads(request.content)
+            requests.append(payload)
+            if payload["stream"]:
+                return httpx.Response(200, text='data: [DONE]\n\n', headers={"Content-Type": "text/event-stream"})
+            return httpx.Response(200, json={"status": "completed", "output": response_output("Recovered")})
+        with self.assertLogs(level="WARNING"):
+            chunks = list(self.model(handler).stream("hello"))
+        self.assertEqual("".join(c.content for c in chunks), "Recovered")
+        self.assertTrue(chunks[-1].response_metadata["stream_recovered"])
+        self.assertEqual(len(requests), 2)
+        self.assertEqual({k: v for k, v in requests[0].items() if k != "stream"},
+                         {k: v for k, v in requests[1].items() if k != "stream"})
+        self.assertFalse(requests[1]["stream"])
+
+    def test_gateway_ignoring_stream_can_return_completed_json(self):
+        model = self.model(lambda request: httpx.Response(200, json={"status": "completed", "output": response_output()}))
+        self.assertEqual("".join(chunk.content for chunk in model.stream("hello")), "测试答案")
+
+    def test_completed_only_stream_keeps_text_and_tool_output(self):
+        for output in [response_output(), [{"type": "function_call", "name": "ping", "call_id": "call_1", "arguments": '{"value":"OK"}'}]]:
+            event = {"type": "response.completed", "response": {"status": "completed", "output": output}}
+            model = self.model(lambda request: httpx.Response(200, text=f'data: {json.dumps(event)}\n\n',
+                                                              headers={"Content-Type": "text/event-stream"}))
+            chunks = list(model.stream("hello"))
+            if output[0]["type"] == "message":
+                self.assertEqual(chunks[0].content, "测试答案")
+            else:
+                self.assertEqual(chunks[0].tool_calls[0]["args"], {"value": "OK"})
+
+    def test_transport_failure_before_output_uses_single_recovery(self):
+        class BrokenStream(httpx.SyncByteStream):
+            def __iter__(self):
+                raise httpx.ReadError("connection reset")
+                yield b""  # Keep this method a generator.
+        requests = []
+        def handler(request):
+            payload = json.loads(request.content)
+            requests.append(payload)
+            if payload["stream"]:
+                return httpx.Response(200, stream=BrokenStream(), headers={"Content-Type": "text/event-stream"})
+            return httpx.Response(200, json={"status": "completed", "output": response_output()})
+        with self.assertLogs(level="WARNING"):
+            chunks = list(self.model(handler).stream("hello"))
+        self.assertEqual(chunks[0].content, "测试答案")
+        self.assertEqual(len(requests), 2)
+
+    def test_untyped_gateway_error_is_not_treated_as_an_empty_stream(self):
+        requests = []
+        def handler(request):
+            requests.append(request)
+            return httpx.Response(200, text='data: {"error":{"message":"quota"}}\n\n', headers={"Content-Type": "text/event-stream"})
+        with self.assertRaisesRegex(ValueError, "流式调用失败"):
+            list(self.model(handler).stream("hello"))
+        self.assertEqual(len(requests), 1)
+
+    def test_partial_tool_arguments_are_not_retried_or_marked_complete(self):
+        count = []
+        def handler(request):
+            count.append(request)
+            events = [
+                {"type": "response.output_item.added", "output_index": 0, "item": {
+                    "type": "function_call", "name": "weather", "call_id": "call_1"}},
+                {"type": "response.function_call_arguments.delta", "output_index": 0, "delta": '{"city":'},
+            ]
+            return httpx.Response(200, text="".join(f"data: {json.dumps(e)}\n\n" for e in events),
+                                  headers={"Content-Type": "text/event-stream"})
+        with self.assertLogs(level="WARNING"), self.assertRaisesRegex(ValueError, "response.completed"):
+            list(self.model(handler).stream("hello"))
+        self.assertEqual(len(count), 1)
+
+    def test_explicit_failure_is_not_replaced_by_a_new_generation(self):
+        count = []
+        def handler(request):
+            count.append(request)
+            return httpx.Response(200, text='data: {"type":"response.failed","response":{"status":"failed","error":{"code":"quota"}}}\n\n',
+                                  headers={"Content-Type": "text/event-stream"})
+        with self.assertRaisesRegex(ValueError, "流式调用失败"):
+            list(self.model(handler).stream("hello"))
+        self.assertEqual(len(count), 1)
+
+    def test_connection_failure_after_completion_does_not_invalidate_answer(self):
+        class BrokenAfterCompletion(httpx.SyncByteStream):
+            def __iter__(self):
+                yield ('data: {"type":"response.output_text.delta","delta":"OK"}\n\n' +
+                       'data: ' + json.dumps({"type": "response.completed", "response": {
+                           "status": "completed", "output": response_output("OK")}}) + '\n\n').encode()
+                raise httpx.ReadError("connection closed after completion")
+        model = self.model(lambda request: httpx.Response(200, stream=BrokenAfterCompletion(), headers={"Content-Type": "text/event-stream"}))
+        self.assertEqual("".join(c.content for c in model.stream("hello")), "OK")
+
+    def test_empty_stream_failed_recovery_is_not_retried_again(self):
+        count = []
+        def handler(request):
+            payload = json.loads(request.content)
+            count.append(payload)
+            if payload["stream"]:
+                return httpx.Response(200, text='', headers={"Content-Type": "text/event-stream"})
+            return httpx.Response(503, json={"error": {"message": "temporarily unavailable"}})
+        with self.assertLogs(level="WARNING"), self.assertRaisesRegex(ValueError, "单次恢复失败"):
+            list(self.model(handler).stream("hello"))
+        self.assertEqual(len(count), 2)
 
     def test_nonstreaming_model_still_works_in_agent_stream(self):
         model = self.model(lambda request: httpx.Response(200, json={"status": "completed", "output": response_output()}),

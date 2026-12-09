@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 import logging
 from dataclasses import dataclass
+from internal.lib.workspace_context import resource_scope
 from uuid import UUID
 
 from injector import inject
@@ -35,7 +36,7 @@ class DatasetService(BaseService):
         """根据传递的请求信息创建知识库"""
         # 1.检测该账号下是否存在同名知识库
         dataset = self.db.session.query(Dataset).filter_by(
-            account_id=account.id,
+            account_id=resource_scope(account),
             name=req.name.data,
         ).one_or_none()
         if dataset:
@@ -48,7 +49,7 @@ class DatasetService(BaseService):
         # 3.创建知识库记录并返回
         return self.create(
             Dataset,
-            account_id=account.id,
+            account_id=resource_scope(account),
             name=req.name.data,
             icon=req.icon.data,
             description=req.description.data,
@@ -58,7 +59,7 @@ class DatasetService(BaseService):
         """根据传递的知识库id获取最近的10条查询记录"""
         # 1.获取知识库并校验权限
         dataset = self.get(Dataset, dataset_id)
-        if dataset is None or dataset.account_id != account.id:
+        if dataset is None or dataset.account_id != resource_scope(account):
             raise NotFoundException("该知识库不存在")
 
         # 2.调用知识库查询模型查找最近的10条记录
@@ -71,7 +72,7 @@ class DatasetService(BaseService):
     def get_dataset(self, dataset_id: UUID, account: Account) -> Dataset:
         """根据传递的知识库id获取知识库记录"""
         dataset = self.get(Dataset, dataset_id)
-        if dataset is None or dataset.account_id != account.id:
+        if dataset is None or dataset.account_id != resource_scope(account):
             raise NotFoundException("该知识库不存在")
 
         return dataset
@@ -80,12 +81,12 @@ class DatasetService(BaseService):
         """根据传递的知识库id+数据更新知识库"""
         # 1.检测知识库是否存在并校验
         dataset = self.get(Dataset, dataset_id)
-        if dataset is None or dataset.account_id != account.id:
+        if dataset is None or dataset.account_id != resource_scope(account):
             raise NotFoundException("该知识库不存在")
 
         # 2.检测修改后的知识库名称是否出现重名
         check_dataset = self.db.session.query(Dataset).filter(
-            Dataset.account_id == account.id,
+            Dataset.account_id == resource_scope(account),
             Dataset.name == req.name.data,
             Dataset.id != dataset_id,
         ).one_or_none()
@@ -112,7 +113,7 @@ class DatasetService(BaseService):
         paginator = Paginator(db=self.db, req=req)
 
         # 2.构建筛选器
-        filters = [Dataset.account_id == account.id]
+        filters = [Dataset.account_id == resource_scope(account)]
         if req.search_word.data:
             filters.append(Dataset.name.ilike(f"%{req.search_word.data}%"))
 
@@ -127,13 +128,13 @@ class DatasetService(BaseService):
         """根据传递的知识库id+请求执行召回测试"""
         # 1.检测知识库是否存在并校验
         dataset = self.get(Dataset, dataset_id)
-        if dataset is None or dataset.account_id != account.id:
+        if dataset is None or dataset.account_id != resource_scope(account):
             raise NotFoundException("该知识库不存在")
 
         # 2.调用检索服务执行检索
         lc_documents = self.retrieval_service.search_in_datasets(
             dataset_ids=[dataset_id],
-            account_id=account.id,
+            account_id=resource_scope(account),
             **req.data,
         )
         lc_document_dict = {str(lc_document.metadata["segment_id"]): lc_document for lc_document in lc_documents}
@@ -186,7 +187,7 @@ class DatasetService(BaseService):
         """根据传递的知识库id删除知识库信息，涵盖知识库底下的所有文档、片段、关键词，以及向量数据库里存储的数据"""
         # 1.获取知识库并校验权限
         dataset = self.get(Dataset, dataset_id)
-        if dataset is None or dataset.account_id != account.id:
+        if dataset is None or dataset.account_id != resource_scope(account):
             raise NotFoundException("该知识库不存在")
 
         try:

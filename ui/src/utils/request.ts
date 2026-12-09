@@ -3,6 +3,7 @@ import { apiPrefix, httpCode } from '@/config'
 import { useCredentialStore } from '@/stores/credential'
 import router from '@/router'
 import { readEventStream } from './sse'
+import { activeWorkspace } from './workspace'
 
 const TIME_OUT = 100000
 
@@ -16,6 +17,8 @@ function buildRequest(url: string, input: FetchOptionType = {}) {
   const headers = new Headers(init.headers)
   const token = useCredentialStore().credential.access_token
   if (token) headers.set('Authorization', `Bearer ${token}`)
+  const workspace = activeWorkspace()
+  if (workspace) headers.set('X-Workspace-Id', workspace)
   let requestBody: BodyInit | null | undefined
   if (body != null && typeof body === 'object' && !(body instanceof Blob) &&
       !(body instanceof FormData) && !(body instanceof URLSearchParams) &&
@@ -120,6 +123,8 @@ export const upload = <T>(url: string, options: any = {}): Promise<T> => {
   const { credential, clear: clearCredential } = useCredentialStore()
   const access_token = credential.access_token
   if (access_token) options.headers['Authorization'] = `Bearer ${access_token}`
+  const workspace = activeWorkspace()
+  if (workspace) options.headers['X-Workspace-Id'] = workspace
 
   // 3.构建promise并使用xhr完成文件上传
   return new Promise((resolve, reject) => {

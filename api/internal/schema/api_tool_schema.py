@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 from flask_wtf import FlaskForm
+from internal.lib.workspace_context import can_manage
 from marshmallow import Schema, fields, pre_dump
 from wtforms import StringField, ValidationError
 from wtforms.validators import DataRequired, Length, URL, Optional
@@ -91,7 +92,7 @@ class GetApiToolProviderResp(Schema):
             "name": data.name,
             "icon": data.icon,
             "openapi_schema": data.openapi_schema,
-            "headers": data.headers,
+            "headers": data.headers if can_manage() else [],
             "created_at": int(data.created_at.timestamp()),
         }
 
@@ -117,7 +118,7 @@ class GetApiToolResp(Schema):
                 "name": provider.name,
                 "icon": provider.icon,
                 "description": provider.description,
-                "headers": provider.headers,
+                "headers": provider.headers if can_manage() else [],
             }
         }
 
@@ -143,7 +144,7 @@ class GetApiToolProvidersWithPageResp(Schema):
             "name": data.name,
             "icon": data.icon,
             "description": data.description,
-            "headers": data.headers,
+            "headers": data.headers if can_manage() else [],
             "tools": [{
                 "id": tool.id,
                 "description": tool.description,

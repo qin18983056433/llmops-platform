@@ -25,7 +25,7 @@ class PinnedTLSAdapter(HTTPAdapter):
         return super().init_poolmanager(*args, **kwargs)
 
 
-def target(url):
+def target(url, allowed_env="MCP_ALLOWED_HOSTS"):
     """Resolve and pin an address; private hosts require an explicit admin allowlist."""
     if not isinstance(url, str) or len(url) > 2000 or any(c.isspace() for c in url):
         raise McpError("服务地址格式错误")
@@ -33,7 +33,7 @@ def target(url):
     if parts.scheme not in {"http", "https"} or not parts.hostname or parts.username or parts.password or parts.fragment:
         raise McpError("服务地址必须是 HTTP(S)，不能包含用户密码或 fragment")
     host = parts.hostname.lower().rstrip(".")
-    allowed = {x.strip().lower().rstrip(".") for x in os.getenv("MCP_ALLOWED_HOSTS", "").split(",") if x.strip()}
+    allowed = {x.strip().lower().rstrip(".") for x in os.getenv(allowed_env, "").split(",") if x.strip()}
     try:
         port = parts.port or (443 if parts.scheme == "https" else 80)
         addresses = sorted({i[4][0] for i in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)},
@@ -43,7 +43,7 @@ def target(url):
     if not addresses:
         raise McpError("MCP 服务主机没有可用地址")
     if host not in allowed and any(not ipaddress.ip_address(ip).is_global for ip in addresses):
-        raise McpError("内网或本机 MCP 服务需管理员通过 MCP_ALLOWED_HOSTS 显式放行")
+        raise McpError(f"内网或本机服务需管理员通过 {allowed_env} 显式放行")
     address = addresses[0]
     netloc = f"[{address}]:{port}" if ":" in address else f"{address}:{port}"
     pinned = urlunsplit((parts.scheme, netloc, parts.path or "/", parts.query, ""))

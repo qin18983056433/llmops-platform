@@ -4,6 +4,11 @@ from dataclasses import dataclass
 from threading import Lock
 
 import tiktoken
+import json
+import hashlib
+from internal.lib.provider_settings import read_config, ProviderTransport, AsyncProviderTransport
+from internal.lib.workspace_context import owner_id
+import httpx
 from injector import inject, singleton
 from langchain.embeddings import CacheBackedEmbeddings
 from langchain_community.storage import RedisStore
@@ -27,18 +32,29 @@ class EmbeddingsService:
         self._embeddings = None
         self._cache_backed_embeddings = None
         self._initialization_lock = Lock()
+        self._workspace_cache = {}
 
     def _initialize_embeddings(self):
-        # One client pair per process; concurrent first requests cannot create duplicates.
+        config = read_config("openai")
+        identity = owner_id()
+        fingerprint = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()[:16] if config else "environment"
+        key = (str(identity), fingerprint)
         with self._initialization_lock:
-            if self._cache_backed_embeddings is not None:
-                return
-            embeddings = OpenAIEmbeddings(model="text-embedding-3-small")
-            cached = CacheBackedEmbeddings.from_bytes_store(
-                embeddings, self._store, namespace="embeddings",
-            )
-            self._embeddings = embeddings
-            self._cache_backed_embeddings = cached
+            if key in self._workspace_cache:
+                return self._workspace_cache[key]
+            kwargs = {}
+            if config:
+                kwargs = {"api_key": config["api_key"], "base_url": config["base_url"],
+                          "http_client": httpx.Client(transport=ProviderTransport(config["base_url"])),
+                          "http_async_client": httpx.AsyncClient(transport=AsyncProviderTransport(config["base_url"]))}
+            embeddings = OpenAIEmbeddings(model="text-embedding-3-small", **kwargs)
+            namespace = "embeddings" if not config else f"embeddings:{identity}:{fingerprint}"
+            cached = CacheBackedEmbeddings.from_bytes_store(embeddings, self._store, namespace=namespace)
+            pair = (embeddings, cached)
+            self._workspace_cache[key] = pair
+            if len(self._workspace_cache) > 32:
+                self._workspace_cache.pop(next(iter(self._workspace_cache)))
+            return pair
 
     @classmethod
     def calculate_token_count(cls, query: str) -> int:
@@ -52,10 +68,8 @@ class EmbeddingsService:
 
     @property
     def embeddings(self) -> Embeddings:
-        self._initialize_embeddings()
-        return self._embeddings
+        return self._initialize_embeddings()[0]
 
     @property
     def cache_backed_embeddings(self) -> CacheBackedEmbeddings:
-        self._initialize_embeddings()
-        return self._cache_backed_embeddings
+        return self._initialize_embeddings()[1]

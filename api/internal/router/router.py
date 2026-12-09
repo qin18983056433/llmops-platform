@@ -6,6 +6,7 @@ from flask import Flask, Blueprint
 from injector import inject
 
 from internal.handler.mcp_handler import McpHandler
+from internal.handler.settings_handler import SettingsHandler
 
 from internal.handler import (
     AppHandler,
@@ -38,6 +39,7 @@ from internal.handler import (
 @dataclass
 class Router:
     """路由"""
+    settings_handler: SettingsHandler
     mcp_handler: McpHandler
     app_handler: AppHandler
     builtin_tool_handler: BuiltinToolHandler
@@ -344,6 +346,8 @@ class Router:
 
         # 11.工作流模块
         bp.add_url_rule("/workflows", view_func=self.workflow_handler.get_workflows_with_page)
+        bp.add_url_rule("/workflows/import-template", methods=["POST"], view_func=self.workflow_handler.import_template)
+        bp.add_url_rule("/workflows/<uuid:workflow_id>/export-template", view_func=self.workflow_handler.export_template)
         bp.add_url_rule("/workflows", methods=["POST"], view_func=self.workflow_handler.create_workflow)
         bp.add_url_rule("/workflows/<uuid:workflow_id>", view_func=self.workflow_handler.get_workflow)
         bp.add_url_rule(
@@ -490,6 +494,18 @@ class Router:
             methods=["GET", "POST"],
             view_func=self.wechat_handler.wechat,
         )
+
+        from internal.lib.workspace_context import release_request_owner
+        app.before_request(self.settings_handler.workspace_service.authorize_request)
+        app.teardown_request(release_request_owner)
+        bp.add_url_rule("/settings/workspaces", view_func=self.settings_handler.workspaces)
+        bp.add_url_rule("/settings/members", endpoint="settings_members", view_func=self.settings_handler.members)
+        bp.add_url_rule("/settings/members", endpoint="settings_change_member", methods=["POST"], view_func=self.settings_handler.change_member)
+        bp.add_url_rule("/settings/members/remove", methods=["POST"], view_func=self.settings_handler.remove_member)
+        bp.add_url_rule("/settings/providers", view_func=self.settings_handler.providers)
+        bp.add_url_rule("/settings/providers/<string:provider>", methods=["POST"], view_func=self.settings_handler.save_provider)
+        bp.add_url_rule("/settings/providers/<string:provider>/test", methods=["POST"], view_func=self.settings_handler.test_provider)
+        bp.add_url_rule("/settings/providers/<string:provider>/delete", methods=["POST"], view_func=self.settings_handler.delete_provider)
 
         # Account-scoped remote MCP service management.
         bp.add_url_rule("/mcp-servers", endpoint="mcp_list", view_func=self.mcp_handler.list)

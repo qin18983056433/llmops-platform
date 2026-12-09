@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 import secrets
 from dataclasses import dataclass
+from internal.lib.workspace_context import resource_scope
 from uuid import UUID
 
 from injector import inject
@@ -25,7 +26,7 @@ class ApiKeyService(BaseService):
         """根据传递的信息创建API秘钥"""
         return self.create(
             ApiKey,
-            account_id=account.id,
+            account_id=resource_scope(account),
             api_key=self.generate_api_key(),
             is_active=req.is_active.data,
             remark=req.remark.data,
@@ -34,7 +35,7 @@ class ApiKeyService(BaseService):
     def get_api_key(self, api_key_id: UUID, account: Account) -> ApiKey:
         """根据传递的秘钥id+账号信息获取记录"""
         api_key = self.get(ApiKey, api_key_id)
-        if not api_key or api_key.account_id != account.id:
+        if not api_key or api_key.account_id != resource_scope(account):
             raise ForbiddenException("API秘钥不存在或无权限")
         return api_key
 
@@ -64,7 +65,7 @@ class ApiKeyService(BaseService):
         # 2.执行分页并获取数据
         api_keys = paginator.paginate(
             self.db.session.query(ApiKey).filter(
-                ApiKey.account_id == account.id,
+                ApiKey.account_id == resource_scope(account),
             ).order_by(desc("created_at"))
         )
 

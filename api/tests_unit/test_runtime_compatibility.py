@@ -148,17 +148,16 @@ class RuntimeCompatibilityTests(unittest.TestCase):
         self.assertEqual(events[0].event, QueueEvent.ERROR)
         self.assertIn("graph failed", events[0].observation)
 
-    def test_code_runs_in_child_without_api_credentials(self):
-        code = 'def main(params):\n    import os\n    print("ignored output")\n    return {"sum": params["x"] + 1, "secret": os.getenv("WORKFLOW_TEST_SECRET")}\n'
-        with patch.dict(os.environ, {"WORKFLOW_TEST_SECRET": "must-not-be-inherited"}):
-            result = CodeNode._execute_function(code, params={"x": 2})
-        self.assertEqual(result, {"sum": 3, "secret": None})
+    def test_code_has_no_host_execution_fallback(self):
+        with patch.dict(os.environ, {"WORKFLOW_CODE_MODE": "disabled"}), patch("internal.lib.code_runner.subprocess.Popen") as launch:
+            with self.assertRaises(FailException):
+                CodeNode._execute_function('def main(params):\n    import os\n    return dict(os.environ)', params={})
+            launch.assert_not_called()
 
-    def test_infinite_code_is_terminated(self):
-        with patch.dict(os.environ, {"WORKFLOW_CODE_TIMEOUT": "0.2"}):
-            with self.assertRaises(FailException) as failure:
-                CodeNode._execute_function('def main(params):\n    while True: pass', params={})
-        self.assertIn("超时", failure.exception.message)
+    def test_docker_unavailable_does_not_fall_back_to_host(self):
+        with patch.dict(os.environ, {"WORKFLOW_CODE_MODE": "docker"}), patch("internal.lib.code_runner.subprocess.Popen", side_effect=FileNotFoundError):
+            with self.assertRaises(FailException):
+                CodeNode._execute_function('def main(params):\n    return params', params={})
 
     def test_native_docx_and_xlsx_without_external_ocr(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -4,6 +4,7 @@ import json
 import time
 import uuid
 from dataclasses import dataclass
+from internal.lib.workspace_context import resource_scope
 from typing import Any, Generator
 from uuid import UUID
 
@@ -43,12 +44,71 @@ class WorkflowService(BaseService):
     db: SQLAlchemy
     builtin_provider_manager: BuiltinProviderManager
 
+    def export_template(self, workflow_id, account):
+        from internal.lib.workflow_template import portable_graph, FORMAT, VERSION, MAX_BYTES
+        workflow = self.get_workflow(workflow_id, account)
+        # Canonical node schemas discard UI-only metadata and unknown credential fields.
+        canonical = self._validate_graph(workflow.draft_graph, account)
+        if len(canonical["nodes"]) != len(workflow.draft_graph.get("nodes", [])) or len(canonical["edges"]) != len(workflow.draft_graph.get("edges", [])):
+            raise ValidateErrorException("草稿中存在无效节点或连线，请先修复再导出")
+        graph, warnings = portable_graph(canonical)
+        data = {"format": FORMAT, "version": VERSION, "workflow": {
+            "name": workflow.name, "tool_call_name": workflow.tool_call_name,
+            "description": workflow.description}, "graph": graph}
+        content = json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False)
+        if len(content.encode("utf-8")) > MAX_BYTES or len(graph["nodes"]) > 200 or len(graph["edges"]) > 500:
+            raise ValidateErrorException("模板超过 1MB、200 个节点或 500 条连线限制")
+        return {"content": content, "warnings": warnings,
+                "filename": f"{workflow.tool_call_name}.llmops.json"}
+
+    def import_template(self, data, account, preview=False):
+        import re
+        from internal.lib.workflow_template import parse_template, portable_graph
+        from internal.core.workflow.entities.workflow_entity import WORKFLOW_CONFIG_NAME_PATTERN
+        info, raw = parse_template(data.get("content"))
+        name = data.get("name", info.get("name"))
+        call_name = data.get("tool_call_name", info.get("tool_call_name"))
+        description = info.get("description", "")
+        if not isinstance(name, str) or not name.strip() or len(name) > 50:
+            raise ValidateErrorException("工作流名称必填且不超过 50 字")
+        if not isinstance(call_name, str) or len(call_name) > 50 or not re.fullmatch(WORKFLOW_CONFIG_NAME_PATTERN, call_name):
+            raise ValidateErrorException("英文名称须为不超过 50 字的字母、数字、下划线，且不能以数字开头")
+        if not isinstance(description, str) or len(description) > 1024:
+            raise ValidateErrorException("描述不能超过 1024 字")
+        try:
+            graph, warnings = portable_graph(raw)
+        except (TypeError, AttributeError, ValueError, RecursionError) as error:
+            raise ValidateErrorException("模板节点参数结构无效") from error
+        normalized = self._validate_graph(graph, account)
+        if len(normalized["nodes"]) != len(raw["nodes"]) or len(normalized["edges"]) != len(raw["edges"]):
+            raise ValidateErrorException("包含无效、重复或不支持的节点/连线，已拒绝导入，未创建工作流")
+        ids = {node["id"] for node in normalized["nodes"]}
+        for node in normalized["nodes"]:
+            for variable in node.get("inputs", []) + node.get("outputs", []):
+                value = variable.get("value", {})
+                if value.get("type") == "ref":
+                    reference = value.get("content")
+                    if not isinstance(reference, dict) or reference.get("ref_node_id") not in ids:
+                        raise ValidateErrorException("变量引用了不存在的节点，请修复模板")
+        warnings.append("导入不会执行代码或请求网络；请检查提示词、代码和 URL，调试通过后再发布。")
+        result = {"name": name.strip(), "tool_call_name": call_name, "node_count": len(normalized["nodes"]),
+                  "edge_count": len(normalized["edges"]), "warnings": warnings}
+        if preview:
+            return result
+        if self.db.session.query(Workflow).filter_by(account_id=resource_scope(account), tool_call_name=call_name).first():
+            raise ValidateErrorException("当前工作区英文名称已存在，请修改后再导入")
+        # One commit: no half-created workflow if validation fails.
+        workflow = self.create(Workflow, account_id=resource_scope(account), name=name.strip(), tool_call_name=call_name,
+                               description=description, icon="/icons/apps/workflow.svg", graph={}, draft_graph=normalized,
+                               status=WorkflowStatus.DRAFT, is_debug_passed=False)
+        return {**result, "id": str(workflow.id)}
+
     def create_workflow(self, req: CreateWorkflowReq, account: Account) -> Workflow:
         """根据传递的请求信息创建工作流"""
         # 1.根据传递的工作流工具名称查询工作流信息
         check_workflow = self.db.session.query(Workflow).filter(
             Workflow.tool_call_name == req.tool_call_name.data.strip(),
-            Workflow.account_id == account.id,
+            Workflow.account_id == resource_scope(account),
         ).one_or_none()
         if check_workflow:
             raise ValidateErrorException(f"在当前账号下已创建[{req.tool_call_name.data}]工作流，不支持重名")
@@ -57,7 +117,7 @@ class WorkflowService(BaseService):
         return self.create(Workflow, **{
             **req.data,
             **DEFAULT_WORKFLOW_CONFIG,
-            "account_id": account.id,
+            "account_id": resource_scope(account),
             "is_debug_passed": False,
             "status": WorkflowStatus.DRAFT,
             "tool_call_name": req.tool_call_name.data.strip(),
@@ -73,7 +133,7 @@ class WorkflowService(BaseService):
             raise NotFoundException("该工作流不存在，请核实后重试")
 
         # 3.判断当前账号是否有权限访问该应用
-        if workflow.account_id != account.id:
+        if workflow.account_id != resource_scope(account):
             raise ForbiddenException("当前账号无权限访问该应用，请核实后尝试")
 
         return workflow
@@ -96,7 +156,7 @@ class WorkflowService(BaseService):
         # 2.根据传递的工具调用名字查询是否存在重名工作流
         check_workflow = self.db.session.query(Workflow).filter(
             Workflow.tool_call_name == kwargs.get("tool_call_name", "").strip(),
-            Workflow.account_id == account.id,
+            Workflow.account_id == resource_scope(account),
             Workflow.id != workflow.id,
         ).one_or_none()
         if check_workflow:
@@ -115,7 +175,7 @@ class WorkflowService(BaseService):
         paginator = Paginator(db=self.db, req=req)
 
         # 2.构建筛选器
-        filters = [Workflow.account_id == account.id]
+        filters = [Workflow.account_id == resource_scope(account)]
         if req.search_word.data:
             filters.append(Workflow.name.ilike(f"%{req.search_word.data}%"))
         if req.status.data:
@@ -202,7 +262,7 @@ class WorkflowService(BaseService):
                     tool_record = self.db.session.query(ApiTool).filter(
                         ApiTool.provider_id == node.get("provider_id"),
                         ApiTool.name == node.get("tool_id"),
-                        ApiTool.account_id == account.id,
+                        ApiTool.account_id == resource_scope(account),
                     ).one_or_none()
                     if not tool_record:
                         continue
@@ -248,7 +308,7 @@ class WorkflowService(BaseService):
                 # 5.节点类型为知识库检索，需要附加知识库的名称、图标等信息
                 datasets = self.db.session.query(Dataset).filter(
                     Dataset.id.in_(node.get("dataset_ids", [])),
-                    Dataset.account_id == account.id,
+                    Dataset.account_id == resource_scope(account),
                 ).all()
                 node["meta"] = {
                     "datasets": [{
@@ -268,7 +328,7 @@ class WorkflowService(BaseService):
 
         # 2.创建工作流工具
         workflow_tool = WorkflowTool(workflow_config=WorkflowConfig(
-            account_id=account.id,
+            account_id=resource_scope(account),
             name=workflow.tool_call_name,
             description=workflow.description,
             nodes=workflow.draft_graph.get("nodes", []),
@@ -282,7 +342,7 @@ class WorkflowService(BaseService):
             # 4.添加数据库工作流运行结果记录
             workflow_result = self.create(WorkflowResult, **{
                 "app_id": None,
-                "account_id": account.id,
+                "account_id": resource_scope(account),
                 "workflow_id": workflow.id,
                 "graph": workflow.draft_graph,
                 "state": [],
@@ -339,7 +399,7 @@ class WorkflowService(BaseService):
         # 3.使用WorkflowConfig二次校验，如果校验失败则不发布
         try:
             WorkflowConfig(
-                account_id=account.id,
+                account_id=resource_scope(account),
                 name=workflow.tool_call_name,
                 description=workflow.description,
                 nodes=workflow.draft_graph.get("nodes", []),
@@ -436,7 +496,7 @@ class WorkflowService(BaseService):
                     # 10.剔除关联知识库列表中不属于当前账户的数据
                     datasets = self.db.session.query(Dataset).filter(
                         Dataset.id.in_(node_data.dataset_ids[:5]),
-                        Dataset.account_id == account.id,
+                        Dataset.account_id == resource_scope(account),
                     ).all()
                     node_data.dataset_ids = [dataset.id for dataset in datasets]
 

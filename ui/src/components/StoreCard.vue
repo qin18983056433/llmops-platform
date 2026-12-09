@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import moment from 'moment'
 import StoreIcon from './StoreIcon.vue'
 
 withDefaults(defineProps<{
@@ -9,7 +8,6 @@ withDefaults(defineProps<{
   icon?: string
   kind?: 'app' | 'tool'
   background?: string
-  createdAt: number
 }>(), { kind: 'app', background: '#eff6ff' })
 defineEmits<{ select: [] }>()
 </script>
@@ -26,13 +24,7 @@ defineEmits<{ select: [] }>()
         <div v-if="$slots.actions" class="shrink-0" @click.stop><slot name="actions" /></div>
       </div>
       <div class="store-card-description" :title="description">{{ description }}</div>
-      <div class="store-card-footer">
-        <div class="flex items-center gap-1.5 min-w-0">
-          <icon-clock-circle :size="14" class="shrink-0" />
-          <span class="truncate">{{ moment(createdAt * 1000).format('YYYY-MM-DD') }}</span>
-        </div>
-        <span class="shrink-0"><slot name="footer" /></span>
-      </div>
+      <div v-if="$slots.footer" class="store-card-footer"><slot name="footer" /></div>
     </div>
   </a-card>
 </template>

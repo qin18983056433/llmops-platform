@@ -10,6 +10,25 @@ import type {
 } from '@/models/workflow'
 import type { BaseResponse } from '@/models/base'
 
+export type TemplatePreview = {
+  id?: string
+  name: string
+  tool_call_name: string
+  node_count: number
+  edge_count: number
+  warnings: string[]
+}
+export const exportWorkflowTemplate = (id: string) =>
+  get<BaseResponse<{ content: string; filename: string; warnings: string[] }>>(
+    `/workflows/${id}/export-template`,
+  )
+export const importWorkflowTemplate = (body: {
+  content: string
+  name: string
+  tool_call_name: string
+  preview: boolean
+}) => post<BaseResponse<TemplatePreview>>('/workflows/import-template', { body })
+
 // 获取工作流分页列表数据
 export const getWorkflowsWithPage = (req: GetWorkflowsWithPageRequest) => {
   return get<GetWorkflowsWithPageResponse>(`/workflows`, { params: req })
